@@ -124,18 +124,11 @@ export const handleCallEvents = (socket, io) => {
           return;
         }
         const inviteCandidates = [...new Set(room.participants.map(String).filter(id => id !== senderId))];
-        const connectedSockets = Array.from(io.sockets.sockets.values());
-        const joinedRoomUsers = new Set(connectedSockets
-          .filter(peer => peer.rooms.has(roomId))
-          .map(peer => String(peer.userId)));
         const hiddenUserIds = new Set((await ChatPreference.find({
           roomId,
           userId: {$in: inviteCandidates},
           hidden: true,
         }).distinct('userId')).map(String));
-        // Hidden chats are not joined on a recipient's other devices. Only send
-        // an invite to that account when one of its sessions has unlocked the room.
-        const inviteeIds = inviteCandidates.filter(id => !hiddenUserIds.has(id) || joinedRoomUsers.has(id));
         if (!call) {
           const caller = await User.findOne({lv001: senderId}).select('name lv001').lean();
           const persistedCall = await startCallService({roomId, userId: senderId, io, callType: signal.video ? 'video' : 'audio'});
@@ -146,7 +139,7 @@ export const handleCallEvents = (socket, io) => {
             owner: senderId,
             group: room.type === 'group',
             members: new Map([[senderId, caller?.name || caller?.lv001 || 'Người gọi']]),
-            invited: new Set(inviteeIds),
+            invited: new Set(),
             createdAt: Date.now(),
           };
           activeCalls.set(roomId, call);
@@ -162,6 +155,16 @@ export const handleCallEvents = (socket, io) => {
           acknowledge({success: false, error: 'Chỉ người tạo cuộc gọi mới có thể mời thành viên'});
           return;
         }
+        // Read presence at dispatch time, after database work, so a recently
+        // connected device does not get misclassified as offline.
+        const connectedSockets = Array.from(io.sockets.sockets.values());
+        const joinedRoomUsers = new Set(connectedSockets
+          .filter(peer => peer.rooms.has(roomId))
+          .map(peer => String(peer.userId)));
+        // Hidden chats are not joined on a recipient's other devices. Only send
+        // an invite to that account when one of its sessions has unlocked the room.
+        const inviteeIds = inviteCandidates.filter(id => !hiddenUserIds.has(id) || joinedRoomUsers.has(id));
+        call.invited = new Set(inviteeIds.filter(id => !call.members.has(id)));
         const inviteSignal = {...signal, group: call.group, participants: callParticipants(call)};
         emitCallEventToUsers(io, roomId, senderId, inviteSignal, inviteeIds);
         const connectedUserIds = new Set(connectedSockets.map(peer => String(peer.userId)).filter(Boolean));

@@ -1,6 +1,7 @@
 import { acceptCallService, declineCallService, endCallService, startCallService, handleCallTimeout } from "../../services/call.service.js";
 import Room from '../../models/Room.js';
 import User from '../../models/User.js';
+import ChatPreference from '../../models/ChatPreference.js';
 import mongoose from 'mongoose';
 import { assertCanContactInRoom } from '../../services/contact-policy.service.js';
 import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
@@ -10,8 +11,11 @@ import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
 const activeCalls = new Map();
 
 const callParticipants = call => Array.from(call.members, ([id, name]) => ({id, name}));
-const emitCallEvent = (io, roomId, from, signal) => {
-  io.to(String(roomId)).emit('webrtc-signal', {roomId: String(roomId), from: String(from), signal});
+const emitCallEventToUsers = (io, roomId, from, signal, userIds) => {
+  const payload = {roomId: String(roomId), from: String(from), signal};
+  for (const userId of new Set((userIds || []).map(String).filter(id => id && id !== String(from)))) {
+    io.to(userId).emit('webrtc-signal', payload);
+  }
 };
 const removeCall = call => {
   if (activeCalls.get(String(call.roomId))?.callId === call.callId) activeCalls.delete(String(call.roomId));
@@ -119,6 +123,19 @@ export const handleCallEvents = (socket, io) => {
           acknowledge({success: false, error: 'Phòng này đang có cuộc gọi'});
           return;
         }
+        const inviteCandidates = [...new Set(room.participants.map(String).filter(id => id !== senderId))];
+        const connectedSockets = Array.from(io.sockets.sockets.values());
+        const joinedRoomUsers = new Set(connectedSockets
+          .filter(peer => peer.rooms.has(roomId))
+          .map(peer => String(peer.userId)));
+        const hiddenUserIds = new Set((await ChatPreference.find({
+          roomId,
+          userId: {$in: inviteCandidates},
+          hidden: true,
+        }).distinct('userId')).map(String));
+        // Hidden chats are not joined on a recipient's other devices. Only send
+        // an invite to that account when one of its sessions has unlocked the room.
+        const inviteeIds = inviteCandidates.filter(id => !hiddenUserIds.has(id) || joinedRoomUsers.has(id));
         if (!call) {
           const caller = await User.findOne({lv001: senderId}).select('name lv001').lean();
           const persistedCall = await startCallService({roomId, userId: senderId, io, callType: signal.video ? 'video' : 'audio'});
@@ -129,7 +146,7 @@ export const handleCallEvents = (socket, io) => {
             owner: senderId,
             group: room.type === 'group',
             members: new Map([[senderId, caller?.name || caller?.lv001 || 'Người gọi']]),
-            invited: new Set(room.participants.map(String).filter(id => id !== senderId)),
+            invited: new Set(inviteeIds),
             createdAt: Date.now(),
           };
           activeCalls.set(roomId, call);
@@ -145,9 +162,10 @@ export const handleCallEvents = (socket, io) => {
           acknowledge({success: false, error: 'Chỉ người tạo cuộc gọi mới có thể mời thành viên'});
           return;
         }
-        emitCallEvent(io, roomId, senderId, {...signal, group: call.group, participants: callParticipants(call)});
-        const peerOnline = Array.from(io.sockets.sockets.values()).some(peer =>
-          String(peer.userId) !== senderId && room.participants.map(String).includes(String(peer.userId)) && peer.rooms.has(roomId));
+        const inviteSignal = {...signal, group: call.group, participants: callParticipants(call)};
+        emitCallEventToUsers(io, roomId, senderId, inviteSignal, inviteeIds);
+        const connectedUserIds = new Set(connectedSockets.map(peer => String(peer.userId)).filter(Boolean));
+        const peerOnline = inviteeIds.some(id => connectedUserIds.has(id));
         acknowledge({success: true, peerOnline, participants: callParticipants(call)});
         return;
       }
@@ -172,7 +190,7 @@ export const handleCallEvents = (socket, io) => {
         }
         if (isInvited) await acceptCallService({roomId, userId: senderId, callId: call.recordId});
         const accepted = {...signal, participants: callParticipants(call)};
-        socket.to(roomId).emit('webrtc-signal', {roomId, from: senderId, signal: accepted});
+        emitCallEventToUsers(io, roomId, senderId, accepted, [...call.members.keys()]);
         acknowledge({success: true, participants: callParticipants(call)});
         return;
       }
@@ -184,10 +202,10 @@ export const handleCallEvents = (socket, io) => {
         }
         call.invited.delete(senderId);
         const event = {...signal, to: call.owner};
-        io.to(call.owner).emit('webrtc-signal', {roomId, from: senderId, signal: event});
+        emitCallEventToUsers(io, roomId, senderId, event, [call.owner]);
         if (!call.group || (call.invited.size === 0 && call.members.size === 1)) {
           await declineCallService({roomId, userId: senderId, io, reason: 'declined', callId: call.recordId});
-          if (call.group) emitCallEvent(io, roomId, senderId, {kind: 'end', callId: call.callId, endedBy: senderId});
+          if (call.group) emitCallEventToUsers(io, roomId, senderId, {kind: 'end', callId: call.callId, endedBy: senderId}, [...call.members.keys()]);
           removeCall(call);
         }
         acknowledge({success: true});
@@ -202,7 +220,7 @@ export const handleCallEvents = (socket, io) => {
         call.invited.delete(senderId);
         if (senderId === call.owner) {
           await endCallService({roomId, userId: senderId, reason: signal.reason || 'ended', io, callId: call.recordId});
-          emitCallEvent(io, roomId, senderId, {...signal, endedBy: senderId});
+          emitCallEventToUsers(io, roomId, senderId, {...signal, endedBy: senderId}, [...call.members.keys(), ...call.invited]);
           removeCall(call);
         } else if (isMember) {
           call.members.delete(senderId);
@@ -211,10 +229,10 @@ export const handleCallEvents = (socket, io) => {
           // the owner is left.
           if (!call.group || call.members.size <= 1) {
             await endCallService({roomId, userId: senderId, reason: signal.reason || 'ended', io, callId: call.recordId});
-            emitCallEvent(io, roomId, senderId, {...signal, kind: 'end', endedBy: senderId});
+            emitCallEventToUsers(io, roomId, senderId, {...signal, kind: 'end', endedBy: senderId}, [...call.members.keys(), ...call.invited]);
             removeCall(call);
           } else {
-            emitCallEvent(io, roomId, senderId, {...signal, kind: 'member-left', participants: callParticipants(call)});
+            emitCallEventToUsers(io, roomId, senderId, {...signal, kind: 'member-left', participants: callParticipants(call)}, [...call.members.keys()]);
           }
         }
         acknowledge({success: true});
@@ -254,10 +272,10 @@ export const handleCallEvents = (socket, io) => {
       if (call.owner === userId) {
         try { await endCallService({roomId: call.roomId, userId, reason: 'disconnect', io, callId: call.recordId}); }
         catch (error) { console.error('[Call] Could not persist disconnected call', error?.message); }
-        emitCallEvent(io, call.roomId, userId, {kind: 'end', callId: call.callId, endedBy: userId});
+        emitCallEventToUsers(io, call.roomId, userId, {kind: 'end', callId: call.callId, endedBy: userId}, [...call.members.keys(), ...call.invited]);
         removeCall(call);
       } else if (call.members.delete(userId)) {
-        emitCallEvent(io, call.roomId, userId, {kind: 'member-left', callId: call.callId, participants: callParticipants(call)});
+        emitCallEventToUsers(io, call.roomId, userId, {kind: 'member-left', callId: call.callId, participants: callParticipants(call)}, [...call.members.keys()]);
       }
     }
   });

@@ -43,6 +43,17 @@ jest.mock('react-native-image-picker', () => ({
   launchImageLibrary: jest.fn(),
 }));
 
+jest.mock('react-native-camera-kit', () => ({
+  Camera: () => null,
+}));
+
+jest.mock('react-native-permissions', () => ({
+  openSettings: jest.fn().mockResolvedValue(undefined),
+  request: jest.fn().mockResolvedValue('granted'),
+  PERMISSIONS: {ANDROID: {CAMERA: 'android.permission.CAMERA'}, IOS: {CAMERA: 'ios.permission.CAMERA'}},
+  RESULTS: {GRANTED: 'granted', DENIED: 'denied', BLOCKED: 'blocked', UNAVAILABLE: 'unavailable'},
+}));
+
 jest.mock('react-native-video', () => 'Video');
 
 jest.mock('react-native-webrtc', () => ({

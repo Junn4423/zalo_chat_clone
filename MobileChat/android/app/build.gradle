@@ -96,8 +96,8 @@ android {
         applicationId "com.mobilechat"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 59
-        versionName "1.9.49"
+        versionCode 60
+        versionName "1.9.50"
     }
     // signingConfigs {
     //     debug {

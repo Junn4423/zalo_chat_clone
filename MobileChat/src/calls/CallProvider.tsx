@@ -203,10 +203,12 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       group: roomType === 'group',
       joined: true,
       phase: 'ringing',
-      peerOnline: false,
+      peerOnline: undefined,
       participants: [myParticipant],
     };
-    update(c); expire(c); callAudio?.start('outgoing_offline');
+    // Show the call screen immediately, but wait for server presence before
+    // choosing online ringback versus the offline connection tone.
+    update(c); expire(c);
     emitSignal(c, {kind: 'invite', video, group: c.group}, (error, result) => {
       if (current.current?.id !== c.id || current.current.phase !== 'ringing') return;
       if (error || !result?.success) {
@@ -365,7 +367,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         <Text style={styles.name}>{call?.group ? call.peer : call?.peer}</Text>
         <Text style={styles.status}>
           {call?.phase === 'incoming' ? `Cuộc gọi ${call.video ? 'video' : 'thoại'} đến` :
-            call?.phase === 'ringing' ? (call.peerOnline ? '\u0110ang g\u1ecdi\u2026' : '\u0110ang k\u1ebft n\u1ed1i\u2026') : call?.phase === 'connecting' ? '\u0110ang k\u1ebft n\u1ed1i\u2026' : '\u0110ang tr\u00f2 chuy\u1ec7n'}
+            call?.phase === 'ringing' ? (call.peerOnline === undefined ? '\u0110ang g\u1ecdi\u2026' : call.peerOnline ? '\u0110ang \u0111\u1ed5 chu\u00f4ng\u2026' : '\u0110ang k\u1ebft n\u1ed1i\u2026') : call?.phase === 'connecting' ? '\u0110ang k\u1ebft n\u1ed1i\u2026' : '\u0110ang tr\u00f2 chuy\u1ec7n'}
         </Text>
         {call?.group && <>
           <Text style={styles.participantCount}>{call.participants.length} người tham gia</Text>

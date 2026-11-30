@@ -322,7 +322,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   }, [chatId]);
 
   const loadGroupPins = useCallback(async (showError = false) => {
-    if (!isGroupChat || !chatId) {
+    if (!chatId) {
       setGroupPins([]);
       setGroupPinsError(null);
       return;
@@ -335,7 +335,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     } catch (error: any) {
       const detail = error?.response?.data?.error || 'Vui lòng kiểm tra kết nối rồi thử lại.';
       setGroupPinsError(detail);
-      if (showError) Alert.alert('Không tải được bảng tin nhóm', detail);
+      if (showError) Alert.alert('Không tải được tin nhắn đã ghim', detail);
     } finally {
       setGroupPinsLoading(false);
     }
@@ -1495,7 +1495,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
 
   const toggleGroupPin = async (selected: any, closeActions = false) => {
     const messageId = selected?._id ? String(selected._id) : '';
-    if (!isGroupChat || !messageId || selected.deletedAt) return;
+    if (!messageId || selected.deletedAt) return;
     const isPinned = groupPins.some(item => String(item._id) === messageId);
     setGroupPinBusyId(messageId);
     try {
@@ -1741,20 +1741,20 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         <View style={{flexDirection: 'row', alignItems: 'center', flex: 1}}><Icon name="location-arrow" size={15} color="#2179ee" /><Text style={{marginLeft: 8, color: '#245b91', fontSize: 13, fontWeight: '600'}}>Đang chia sẻ vị trí trực tiếp</Text></View>
         <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dừng chia sẻ vị trí trực tiếp" onPress={() => { void stopLiveLocationSharing(); }} style={{paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, backgroundColor: '#fff'}}><Text style={{fontSize: 12, fontWeight: '700', color: '#bd4651'}}>Dừng</Text></TouchableOpacity>
       </View>}
-      {isGroupChat && <TouchableOpacity
+      <TouchableOpacity
         accessibilityRole="button"
-        accessibilityLabel="Mở bảng tin nhóm"
+        accessibilityLabel={isGroupChat ? 'Mở bảng tin nhóm' : 'Mở tin nhắn đã ghim'}
         onPress={() => { setGroupBoardVisible(true); void loadGroupPins(true); }}
         style={styles.groupPinBanner}
       >
         <View style={styles.groupPinBannerIcon}><Icon name="thumb-tack" size={16} color="#2179ee" /></View>
         <View style={styles.groupPinBannerCopy}>
-          <Text style={styles.groupPinTitle}>Bảng tin nhóm</Text>
-          <Text numberOfLines={1} style={styles.groupPinSubtitle}>{groupPins.length ? `${groupPins.length} tin quan trọng được ghim` : 'Ghim tin nhắn quan trọng để cả nhóm dễ tìm'}</Text>
+          <Text style={styles.groupPinTitle}>{isGroupChat ? 'Bảng tin nhóm' : 'Tin nhắn đã ghim'}</Text>
+          <Text numberOfLines={1} style={styles.groupPinSubtitle}>{groupPins.length ? `${groupPins.length} tin nhắn đang được ghim` : isGroupChat ? 'Ghim tin nhắn quan trọng để cả nhóm dễ tìm' : 'Ghim tin nhắn để quay lại nhanh'}</Text>
         </View>
         <Text style={styles.groupPinCount}>{groupPins.length}</Text>
         <Icon name="chevron-right" size={13} color="#8b98a6" />
-      </TouchableOpacity>}
+      </TouchableOpacity>
       <ScrollView
         ref={scrollRef}
         style={styles.scrollView}
@@ -2410,14 +2410,14 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
           </View>
         </View>
       </Modal>
-      <Modal visible={groupBoardVisible && isGroupChat} transparent animationType="slide" onRequestClose={() => setGroupBoardVisible(false)}>
+      <Modal visible={groupBoardVisible} transparent animationType="slide" onRequestClose={() => setGroupBoardVisible(false)}>
         <View style={styles.groupPinOverlay}>
           <TouchableOpacity style={styles.actionModalBackdrop} activeOpacity={1} onPress={() => setGroupBoardVisible(false)} />
           <View style={styles.groupPinSheet}>
             <View style={styles.groupPinHeader}>
               <View style={{flex: 1}}>
-                <Text style={styles.actionModalTitle}>Bảng tin nhóm</Text>
-                <Text style={{color: '#788492', fontSize: 12}}>{groupPins.length} tin nhắn được ghim cho thành viên nhóm</Text>
+                <Text style={styles.actionModalTitle}>{isGroupChat ? 'Bảng tin nhóm' : 'Tin nhắn đã ghim'}</Text>
+                <Text style={{color: '#788492', fontSize: 12}}>{groupPins.length} tin nhắn được ghim{isGroupChat ? ' cho thành viên nhóm' : ''}</Text>
               </View>
               <TouchableOpacity accessibilityRole="button" accessibilityLabel="Đóng bảng tin nhóm" onPress={() => setGroupBoardVisible(false)} hitSlop={8}>
                 <Icon name="times" size={20} color="#697582" />
@@ -2461,7 +2461,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
               <View style={styles.groupPinEmpty}>
                 <View style={styles.groupPinBannerIcon}><Icon name="thumb-tack" size={19} color="#2179ee" /></View>
                 <Text style={{marginTop: 10, color: '#283746', fontSize: 14, fontWeight: '600'}}>Chưa có tin nhắn được ghim</Text>
-                <Text style={{marginTop: 5, color: '#788492', fontSize: 12, textAlign: 'center'}}>Nhấn giữ một tin nhắn trong nhóm rồi chọn “Ghim lên bảng tin”.</Text>
+                <Text style={{marginTop: 5, color: '#788492', fontSize: 12, textAlign: 'center'}}>Nhấn giữ tin nhắn rồi chọn “Ghim tin nhắn”.</Text>
               </View>
             )}
             <TouchableOpacity style={styles.actionCancelButton} onPress={() => setGroupBoardVisible(false)}><Text style={styles.actionCancelText}>Đóng</Text></TouchableOpacity>
@@ -2484,9 +2484,9 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
             {actionMessage?.isMine && actionMessage?.type === 'text' && !actionMessage?.deletedAt && (
               <TouchableOpacity style={styles.messageActionRow} onPress={editSelectedMessage}><Text style={styles.messageActionText}>Chỉnh sửa</Text></TouchableOpacity>
             )}
-            {isGroupChat && actionMessage?._id && actionMessage?.type !== 'call' && !actionMessage?.deletedAt && (
+            {actionMessage?._id && actionMessage?.type !== 'call' && !actionMessage?.deletedAt && (
               <TouchableOpacity disabled={groupPinBusyId === String(actionMessage._id)} style={styles.messageActionRow} onPress={() => { void toggleGroupPin(actionMessage, true); }}>
-                <Text style={styles.messageActionText}>{groupPins.some(item => String(item._id) === String(actionMessage._id)) ? 'Bỏ ghim khỏi bảng tin nhóm' : 'Ghim lên bảng tin nhóm'}</Text>
+                <Text style={styles.messageActionText}>{groupPins.some(item => String(item._id) === String(actionMessage._id)) ? (isGroupChat ? 'Bỏ ghim khỏi bảng tin nhóm' : 'Bỏ ghim tin nhắn') : (isGroupChat ? 'Ghim lên bảng tin nhóm' : 'Ghim tin nhắn')}</Text>
               </TouchableOpacity>
             )}
             {!actionMessage?.deletedAt && actionMessage?.type !== 'call' && actionMessage?.type !== 'poll' && (

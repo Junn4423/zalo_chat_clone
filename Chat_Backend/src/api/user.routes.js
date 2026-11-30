@@ -15,9 +15,13 @@ import {
   getHiddenChatPinStatus,
   setHiddenChatPin,
   unlockHiddenChats,
-  cancelHiddenChats
+  cancelHiddenChats,
+  updateUserAvatar
 } from '../controllers/user.controller.js';
 import { protect } from '../../middleware/auth.middleware.js';
+import multer from 'multer';
+
+const avatarUpload = multer({storage: multer.memoryStorage(), limits: {fileSize: 1024 * 1024}});
 
 const router = express.Router();
 
@@ -33,6 +37,7 @@ router.post('/hidden-chat/unlock', protect, unlockHiddenChats);
 router.post('/hidden-chat/cancel', protect, cancelHiddenChats);
 router.get('/nhan-vien', protect, getNhanVien);
 router.post('/nhan-vien-id', protect, getNhanVienId);
+router.post('/avatar', protect, avatarUpload.single('image'), updateUserAvatar);
 
 // Online status management routes
 router.get('/online', protect, getOnlineUsersList);

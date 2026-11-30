@@ -18,6 +18,9 @@ test('group pin board routes are mounted behind authentication', async () => {
     ['GET', `/api/chat/group/${roomId}/pins`],
     ['POST', `/api/chat/group/${roomId}/pins/${messageId}`],
     ['DELETE', `/api/chat/group/${roomId}/pins/${messageId}`],
+    ['GET', `/api/chat/room/${roomId}/pins`],
+    ['POST', `/api/chat/room/${roomId}/pins/${messageId}`],
+    ['DELETE', `/api/chat/room/${roomId}/pins/${messageId}`],
   ];
   try {
     for (const [method, path] of requests) {

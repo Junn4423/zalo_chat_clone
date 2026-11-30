@@ -209,7 +209,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     // Show the call screen immediately, but wait for server presence before
     // choosing online ringback versus the offline connection tone.
     update(c); expire(c);
-    emitSignal(c, {kind: 'invite', video, group: c.group}, (error, result) => {
+    const sendInvite = () => emitSignal(c, {kind: 'invite', video, group: c.group}, (error, result) => {
       if (current.current?.id !== c.id || current.current.phase !== 'ringing') return;
       if (error || !result?.success) {
         release();
@@ -221,6 +221,15 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       callAudio?.start(peerOnline ? 'outgoing_online' : 'outgoing_offline');
       update({...current.current, peerOnline, participants});
     });
+    if (video) {
+      void ensureLocal(c).then(() => {
+        if (current.current?.id === c.id) sendInvite();
+      }).catch((error: any) => {
+        if (current.current?.id !== c.id) return;
+        release();
+        Alert.alert('Không mở được camera', error?.message || 'Hãy cấp quyền camera và micro rồi thử gọi lại.');
+      });
+    } else sendInvite();
   };
 
   useEffect(() => {
@@ -359,16 +368,37 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   };
   const participantName = (id: string) => call?.participants.find(item => item.id === id)?.name || 'Thành viên';
 
+  const statusText = call?.phase === 'incoming' ? `Cuộc gọi ${call.video ? 'video' : 'thoại'} đến` :
+    call?.phase === 'ringing' ? (call.peerOnline === undefined ? 'Đang gọi…' : call.peerOnline ? 'Đang đổ chuông…' : 'Đang kết nối…') :
+    call?.phase === 'connecting' ? 'Đang kết nối…' : 'Đang trò chuyện';
+  const videoParticipants = call?.participants || [];
+  const renderParticipantVideo = (participantId: string, name: string, group: boolean, groupSolo = false) => {
+    const isSelf = participantId === auth?.user?.username;
+    const stream = isSelf ? local : remoteStreams.find(item => item.id === participantId)?.stream;
+    const cameraOn = Boolean(stream && (!isSelf || cameraEnabled));
+    return <View key={participantId} style={group ? groupSolo ? styles.groupSoloTile : styles.groupTile : styles.remoteTile}>
+      {cameraOn && stream ? <RTCView streamURL={stream.toURL()} style={styles.remote} objectFit="cover" mirror={isSelf} /> :
+        <View style={styles.participantPlaceholder}>
+          <View style={styles.participantAvatar}><Text style={styles.participantAvatarText}>{(isSelf ? 'B' : name.trim().slice(0, 1)).toUpperCase()}</Text></View>
+          <Text style={styles.placeholderName}>{isSelf ? 'Bạn' : name}</Text>
+          {!stream && <Text style={styles.placeholderStatus}>{call?.phase === 'ringing' ? 'Đang chờ tham gia…' : 'Đang bật camera…'}</Text>}
+        </View>}
+      {group && <Text numberOfLines={1} style={styles.tileName}>{isSelf ? 'Bạn' : name}</Text>}
+    </View>;
+  };
+
   return <CallContext.Provider value={start}>
     {children}
     {!call?.video && remoteStreams.map(item => <RTCView key={`audio-${item.id}`} streamURL={item.stream.toURL()} style={styles.hiddenAudio} />)}
     <Modal visible={!!call} animationType="fade" onRequestClose={() => finish(call?.phase === 'incoming' && !call.joined ? 'decline' : 'end')}>
       <View style={styles.screen}>
-        <Text style={styles.name}>{call?.group ? call.peer : call?.peer}</Text>
-        <Text style={styles.status}>
-          {call?.phase === 'incoming' ? `Cuộc gọi ${call.video ? 'video' : 'thoại'} đến` :
-            call?.phase === 'ringing' ? (call.peerOnline === undefined ? '\u0110ang g\u1ecdi\u2026' : call.peerOnline ? '\u0110ang \u0111\u1ed5 chu\u00f4ng\u2026' : '\u0110ang k\u1ebft n\u1ed1i\u2026') : call?.phase === 'connecting' ? '\u0110ang k\u1ebft n\u1ed1i\u2026' : '\u0110ang tr\u00f2 chuy\u1ec7n'}
-        </Text>
+        <View style={styles.callHeader}>
+          <View style={styles.callHeaderCopy}>
+            <Text numberOfLines={1} style={styles.name}>{call?.group ? call.peer : call?.peer}</Text>
+            <Text style={styles.status}>{statusText}</Text>
+          </View>
+          <View style={[styles.connectionDot, call?.phase === 'connected' && styles.connectionDotActive]} />
+        </View>
         {call?.group && <>
           <Text style={styles.participantCount}>{call.participants.length} người tham gia</Text>
           <View style={styles.participantStrip}>
@@ -380,15 +410,19 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           </View>
         </>}
         {call?.video && <View style={[styles.videoArea, call.group && styles.groupVideoArea]}>
-          {remoteStreams.map(item => <View key={item.id} style={call.group ? styles.groupTile : styles.remoteTile}>
-            <RTCView streamURL={item.stream.toURL()} style={styles.remote} objectFit="cover" />
-            {call.group && <Text numberOfLines={1} style={styles.tileName}>{participantName(item.id)}</Text>}
-          </View>)}
-          {local && cameraEnabled && <View style={call.group ? styles.groupLocalTile : styles.localTile}>
-            <RTCView streamURL={local.toURL()} style={styles.local} objectFit="cover" mirror />
-            {call.group && <Text style={styles.tileName}>Bạn</Text>}
-          </View>}
-          {local && !cameraEnabled && <View style={call.group ? styles.groupLocalTile : styles.localTile}><View style={styles.cameraOff}><Icon name="user" size={24} color="#dbe5ef" /><Text style={styles.tileName}>Bạn</Text></View></View>}
+          {call.group ? videoParticipants.map(participant => renderParticipantVideo(participant.id, participant.name, true, videoParticipants.length === 1)) :
+            remoteStreams.length ? <>
+              {remoteStreams.slice(0, 1).map(item => renderParticipantVideo(item.id, participantName(item.id), false))}
+              {local && <View style={styles.localTile}>
+                {cameraEnabled ? <RTCView streamURL={local.toURL()} style={styles.remote} objectFit="cover" mirror /> : <View style={styles.cameraOff}><Icon name="user" size={24} color="#dbe5ef" /></View>}
+                <Text style={styles.localLabel}>Bạn</Text>
+              </View>}
+            </> : renderParticipantVideo(auth?.user?.username || 'self', 'Bạn', false)}
+        </View>}
+        {!call?.video && <View style={styles.audioStage}>
+          <View style={styles.audioAvatar}><Icon name="user" size={42} color="#dcecff" /></View>
+          <Text style={styles.audioPeer}>{call?.peer}</Text>
+          <Text style={styles.audioHint}>{call?.phase === 'connected' ? 'Cuộc gọi thoại đang diễn ra' : statusText}</Text>
         </View>}
         <View style={styles.controls}>
           {call?.phase === 'incoming' && !call.joined ? <>
@@ -407,27 +441,40 @@ export function CallProvider({children}: {children: React.ReactNode}) {
 }
 
 const styles = StyleSheet.create({
-  screen: {flex: 1, backgroundColor: '#0b1015', alignItems: 'center', paddingTop: 52},
-  name: {fontSize: 24, fontWeight: '600', color: '#fff'},
-  status: {fontSize: 15, color: '#c2d4e6', marginTop: 10},
+  screen: {flex: 1, backgroundColor: '#0b1015', paddingTop: 52},
+  callHeader: {height: 60, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20},
+  callHeaderCopy: {flex: 1},
+  name: {fontSize: 19, fontWeight: '700', color: '#fff'},
+  status: {fontSize: 13, color: '#c2d4e6', marginTop: 4},
+  connectionDot: {width: 9, height: 9, borderRadius: 5, backgroundColor: '#e5a53a', marginLeft: 12},
+  connectionDotActive: {backgroundColor: '#3bd38b'},
   participantCount: {fontSize: 13, color: '#c2d4e6', marginTop: 6},
   participantStrip: {height: 58, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, marginTop: 6},
   participantPill: {flexDirection: 'row', alignItems: 'center', maxWidth: 118, marginRight: 7, borderRadius: 18, paddingVertical: 5, paddingHorizontal: 8, backgroundColor: '#1b2630'},
   participantInitial: {width: 24, height: 24, borderRadius: 12, overflow: 'hidden', textAlign: 'center', textAlignVertical: 'center', color: '#fff', backgroundColor: '#2878d0', fontSize: 13, fontWeight: '700'},
   participantName: {color: '#eef3f8', fontSize: 12, marginLeft: 6, maxWidth: 74},
   moreParticipants: {color: '#b9c4ce', fontSize: 12, paddingHorizontal: 4},
-  videoArea: {flex: 1, alignSelf: 'stretch', marginTop: 10, backgroundColor: '#101820'},
+  videoArea: {flex: 1, alignSelf: 'stretch', marginTop: 8, backgroundColor: '#101820', overflow: 'hidden'},
   groupVideoArea: {flexDirection: 'row', flexWrap: 'wrap', alignContent: 'center', justifyContent: 'center', padding: 6},
   remoteTile: {flex: 1},
-  groupTile: {width: '48%', height: '46%', margin: '1%', backgroundColor: '#20384e', borderRadius: 12, overflow: 'hidden'},
-  groupLocalTile: {position: 'absolute', right: 12, top: 12, width: '30%', height: '26%', backgroundColor: '#293e52', borderRadius: 10, overflow: 'hidden'},
+  groupTile: {width: '48%', height: '46%', margin: '1%', backgroundColor: '#20384e', borderRadius: 14, overflow: 'hidden'},
+  groupSoloTile: {width: '94%', height: '82%', margin: '1%', backgroundColor: '#20384e', borderRadius: 16, overflow: 'hidden'},
   remote: {flex: 1},
-  localTile: {position: 'absolute', right: 12, top: 12, width: 110, height: 160, backgroundColor: '#293e52'},
-  local: {flex: 1},
+  localTile: {position: 'absolute', right: 14, top: 14, width: 104, height: 146, backgroundColor: '#293e52', borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: '#ffffff55'},
+  localLabel: {position: 'absolute', left: 8, bottom: 7, color: '#fff', fontSize: 11, backgroundColor: '#0008', paddingHorizontal: 6, paddingVertical: 3, borderRadius: 8},
+  participantPlaceholder: {flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#17232e'},
+  participantAvatar: {width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2c77c7'},
+  participantAvatarText: {fontSize: 26, color: '#fff', fontWeight: '700'},
+  placeholderName: {fontSize: 14, fontWeight: '600', color: '#fff', marginTop: 12},
+  placeholderStatus: {fontSize: 11, color: '#aebdca', marginTop: 5},
   tileName: {position: 'absolute', left: 8, bottom: 6, color: '#fff', fontSize: 12, backgroundColor: '#0008', paddingHorizontal: 5, borderRadius: 4},
   cameraOff: {flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#35434f'},
   hiddenAudio: {position: 'absolute', width: 1, height: 1, opacity: 0},
-  controls: {flex: 1, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: 70},
+  audioStage: {flex: 1, alignItems: 'center', justifyContent: 'center'},
+  audioAvatar: {width: 118, height: 118, borderRadius: 59, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2878d0', borderWidth: 5, borderColor: '#ffffff22'},
+  audioPeer: {fontSize: 22, color: '#fff', fontWeight: '700', marginTop: 22},
+  audioHint: {fontSize: 13, color: '#c2d4e6', marginTop: 8},
+  controls: {minHeight: 142, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, paddingBottom: 26, paddingTop: 12},
   action: {width: 68, height: 68, borderRadius: 34, alignItems: 'center', justifyContent: 'center', marginHorizontal: 5},
   end: {backgroundColor: '#e74747'}, accept: {backgroundColor: '#26a869'}, secondary: {backgroundColor: '#526b82'}, label: {fontSize: 11, color: '#fff', marginTop: 3},
 });

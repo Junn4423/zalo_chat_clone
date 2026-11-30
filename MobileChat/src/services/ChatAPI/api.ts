@@ -173,17 +173,17 @@ export type GroupPinnedMessage = {
 };
 
 export const getGroupPins = async (roomId: string) => {
-  const response = await client.get(`${chatEndpoint}/group/${encodeURIComponent(roomId)}/pins`);
+  const response = await client.get(`${chatEndpoint}/room/${encodeURIComponent(roomId)}/pins`);
   return response.data as {roomId: string; messages: GroupPinnedMessage[]};
 };
 
 export const pinGroupMessage = async (roomId: string, messageId: string) => {
-  const response = await client.post(`${chatEndpoint}/group/${encodeURIComponent(roomId)}/pins/${encodeURIComponent(messageId)}`);
+  const response = await client.post(`${chatEndpoint}/room/${encodeURIComponent(roomId)}/pins/${encodeURIComponent(messageId)}`);
   return response.data as {success: boolean; messages: GroupPinnedMessage[]};
 };
 
 export const unpinGroupMessage = async (roomId: string, messageId: string) => {
-  const response = await client.delete(`${chatEndpoint}/group/${encodeURIComponent(roomId)}/pins/${encodeURIComponent(messageId)}`);
+  const response = await client.delete(`${chatEndpoint}/room/${encodeURIComponent(roomId)}/pins/${encodeURIComponent(messageId)}`);
   return response.data as {success: boolean; messages: GroupPinnedMessage[]};
 };
 

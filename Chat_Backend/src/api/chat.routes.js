@@ -34,6 +34,9 @@ router.post('/message/:messageId/forward', protect, requireHiddenRoomAccess, for
 router.get('/group/:roomId/pins', protect, requireHiddenRoomAccess, getGroupPins);
 router.post('/group/:roomId/pins/:messageId', protect, requireHiddenRoomAccess, pinGroupMessage);
 router.delete('/group/:roomId/pins/:messageId', protect, requireHiddenRoomAccess, unpinGroupMessage);
+router.get('/room/:roomId/pins', protect, requireHiddenRoomAccess, getGroupPins);
+router.post('/room/:roomId/pins/:messageId', protect, requireHiddenRoomAccess, pinGroupMessage);
+router.delete('/room/:roomId/pins/:messageId', protect, requireHiddenRoomAccess, unpinGroupMessage);
 router.get('/group/:roomId/polls/:messageId', protect, requireHiddenRoomAccess, getGroupPoll);
 router.post('/group/:roomId/polls/:messageId/votes', protect, requireHiddenRoomAccess, voteGroupPoll);
 router.post('/group/:roomId/polls/:messageId/options', protect, requireHiddenRoomAccess, addGroupPollOption);

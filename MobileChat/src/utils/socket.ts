@@ -428,6 +428,7 @@ export function cleanupAllSocketHandlers() {
   socket.off("groupMembersUpdated");
   socket.off("groupAdminChanged");
   socket.off("groupImageChanged");
+  socket.off("userAvatarUpdated");
   socket.off("groupRemoved");
   socket.off("roomDeleted");
   socket.off("groupRenamed");

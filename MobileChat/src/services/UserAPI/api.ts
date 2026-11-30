@@ -76,6 +76,16 @@ export const layNhanVienTheoId = async (userId: string): Promise<User | null> =>
   }
 };
 
+export const updateMyAvatar = async (image: {uri: string; name: string; type: string}): Promise<{avatar: string}> => {
+  const formData = new FormData();
+  formData.append('image', {uri: image.uri, name: image.name, type: image.type} as any);
+  const response = await client.post<{avatar: string}>(`${constants.API_BASE_URL}/user/avatar`, formData, {
+    timeout: 90000,
+    headers: {'Content-Type': 'multipart/form-data'},
+  });
+  return response.data;
+};
+
 export const getPrivacySettings = async (): Promise<PrivacySettings> => {
   const response = await client.get<PrivacySettings>(constants.API_URLS.GETPRIVACY);
   return response.data;

@@ -295,7 +295,7 @@ export const forwardMessage = async (req, res) => {
   }
 };
 
-const getMemberGroupForPins = async (req, res) => {
+const getMemberRoomForPins = async (req, res) => {
   const {roomId} = req.params;
   if (!mongoose.Types.ObjectId.isValid(roomId)) {
     res.status(400).json({error: 'Phòng chat không hợp lệ'});
@@ -306,8 +306,8 @@ const getMemberGroupForPins = async (req, res) => {
     res.status(403).json({error: 'Bạn không có quyền truy cập phòng này'});
     return null;
   }
-  if (room.type !== 'group') {
-    res.status(409).json({error: 'Bảng tin ghim chỉ khả dụng trong nhóm'});
+  if (!['group', 'one-to-one'].includes(room.type)) {
+    res.status(409).json({error: 'Không thể ghim tin nhắn trong loại cuộc trò chuyện này'});
     return null;
   }
   return room;
@@ -327,7 +327,7 @@ const loadGroupPins = async (room, userId) => {
 
 export const getGroupPins = async (req, res) => {
   try {
-    const room = await getMemberGroupForPins(req, res);
+    const room = await getMemberRoomForPins(req, res);
     if (!room) return;
     res.json({roomId: String(room._id), messages: await loadGroupPins(room, req.userId)});
   } catch (error) {
@@ -337,7 +337,7 @@ export const getGroupPins = async (req, res) => {
 
 export const pinGroupMessage = async (req, res) => {
   try {
-    const room = await getMemberGroupForPins(req, res);
+    const room = await getMemberRoomForPins(req, res);
     if (!room) return;
     const {messageId} = req.params;
     if (!mongoose.Types.ObjectId.isValid(messageId)) return res.status(400).json({error: 'Tin nhắn không hợp lệ'});
@@ -350,7 +350,7 @@ export const pinGroupMessage = async (req, res) => {
     if (!message) return res.status(404).json({error: 'Không tìm thấy tin nhắn trong nhóm này'});
 
     const updated = await Room.updateOne(
-      {_id: room._id, participants: req.userId, type: 'group', deletedAt: null},
+      {_id: room._id, participants: req.userId, type: {$in: ['group', 'one-to-one']}, deletedAt: null},
       {$addToSet: {pinnedMessageIds: message._id}},
     );
     if (!updated.matchedCount) return res.status(403).json({error: 'Bạn không còn quyền truy cập nhóm này'});
@@ -366,13 +366,13 @@ export const pinGroupMessage = async (req, res) => {
 
 export const unpinGroupMessage = async (req, res) => {
   try {
-    const room = await getMemberGroupForPins(req, res);
+    const room = await getMemberRoomForPins(req, res);
     if (!room) return;
     const {messageId} = req.params;
     if (!mongoose.Types.ObjectId.isValid(messageId)) return res.status(400).json({error: 'Tin nhắn không hợp lệ'});
 
     const updated = await Room.updateOne(
-      {_id: room._id, participants: req.userId, type: 'group', deletedAt: null},
+      {_id: room._id, participants: req.userId, type: {$in: ['group', 'one-to-one']}, deletedAt: null},
       {$pull: {pinnedMessageIds: new mongoose.Types.ObjectId(messageId)}},
     );
     if (!updated.matchedCount) return res.status(403).json({error: 'Bạn không còn quyền truy cập nhóm này'});

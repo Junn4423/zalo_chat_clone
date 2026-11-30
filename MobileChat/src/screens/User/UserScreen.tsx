@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ActivityIndicator, Alert, Linking, Modal, Switch, TextInput, StyleSheet } from "react-native";
+import { ActivityIndicator, Alert, Modal, Switch, TextInput, StyleSheet } from "react-native";
 import { View, Text, Image, TouchableOpacity, ScrollView } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import Icon from "react-native-vector-icons/FontAwesome";
@@ -10,12 +10,13 @@ import { useAuthStore } from "../../auth/store/login.store";
 import { logoutAPI } from "../../auth/api/login.api";
 import { disconnectSocket } from "../../utils/socket";
 import {useUnreadStore} from "../../store/unreadStore";
-import {getPrivacySettings, updatePrivacySettings, getBlockedUsers, blockUser, unblockUser} from "../../services/UserAPI/api";
+import {getPrivacySettings, updatePrivacySettings, getBlockedUsers, blockUser, unblockUser, layNhanVienTheoId, updateMyAvatar} from "../../services/UserAPI/api";
 import type {BlockedUser, PrivacySettings} from "../../services/UserAPI/api";
 import {DEFAULT_NOTIFICATION_PREFERENCES, getNotificationPreferences, subscribeNotificationPreferences, updateNotificationPreferences} from "../../services/notificationPreferences";
 import type {NotificationPreferences} from "../../services/notificationPreferences";
-import constants from '../../contents/Api_URL';
 import FriendInviteModal from '../../components/FriendInviteModal';
+import {launchImageLibrary} from 'react-native-image-picker';
+import {avatarColorFor, initialsFor, resolveAvatarUri} from '../../utils/avatar';
 
 
 type Props = {
@@ -40,6 +41,7 @@ export default function UserScreen({ onLogout }: Props) {
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [helpVisible, setHelpVisible] = useState(false);
   const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(DEFAULT_NOTIFICATION_PREFERENCES);
+  const [avatarSaving, setAvatarSaving] = useState(false);
   const accountId = String(auth?.user?.username || '');
 
   React.useEffect(() => {
@@ -98,7 +100,7 @@ export default function UserScreen({ onLogout }: Props) {
   React.useEffect(() => {
     const fetchUser = async () => {
       if (auth?.user?.username) {
-        const info = await require('../../services/UserAPI/api').layNhanVienTheoId(auth.user.username);
+        const info = await layNhanVienTheoId(auth.user.username);
         setUserInfo(info);
       }
     };
@@ -131,6 +133,31 @@ export default function UserScreen({ onLogout }: Props) {
   const openAppSettings = () => setSettingsVisible(true);
   const openHelp = () => setHelpVisible(true);
 
+  const changeAvatar = async () => {
+    const result = await launchImageLibrary({mediaType: 'photo', selectionLimit: 1, maxWidth: 1024, maxHeight: 1024, quality: 0.8});
+    if (result.didCancel) return;
+    const asset = result.assets?.[0];
+    if (result.errorCode || !asset?.uri) {
+      Alert.alert('Không mở được thư viện ảnh', result.errorMessage || 'Vui lòng thử lại.');
+      return;
+    }
+    const type = asset.type || 'image/jpeg';
+    if (!type.startsWith('image/')) {
+      Alert.alert('Ảnh không hợp lệ', 'Hãy chọn ảnh JPG, PNG hoặc WEBP.');
+      return;
+    }
+    setAvatarSaving(true);
+    try {
+      const uploaded = await updateMyAvatar({uri: asset.uri, name: asset.fileName || `avatar-${Date.now()}.jpg`, type});
+      setUserInfo((current: any) => ({...(current || {}), avatar: uploaded.avatar}));
+      useAuthStore.setState(state => state.auth ? {auth: {...state.auth, user: {...state.auth.user, avatar: uploaded.avatar}}} : state);
+    } catch (error: any) {
+      Alert.alert('Chưa đổi được ảnh đại diện', error?.response?.data?.error || error?.message || 'Vui lòng kiểm tra mạng rồi thử lại.');
+    } finally {
+      setAvatarSaving(false);
+    }
+  };
+
   const sections = [
     {
       key: "account",
@@ -159,16 +186,6 @@ export default function UserScreen({ onLogout }: Props) {
       title: "Cài đặt",
       description: "Tuỳ chỉnh ứng dụng",
       onPress: openAppSettings,
-    },
-    {
-      key: "storage",
-      icon: "database",
-      title: "Vị trí lưu trữ",
-      description: "Mở thông tin nơi dữ liệu được đồng bộ",
-      onPress: () => {
-        void Linking.openURL(constants.API_URLS.STORAGE_INFO)
-          .catch(() => Alert.alert("Không thể mở thông tin lưu trữ", "Vui lòng thử lại khi có kết nối internet."));
-      },
     },
     {
       key: "privacy",
@@ -207,18 +224,12 @@ export default function UserScreen({ onLogout }: Props) {
         }}
       />
       <View style={styles.topSection}>
-        <Image
-          source={{
-            uri:
-              userInfo?.avatar && userInfo.avatar.startsWith('data:image')
-                ? userInfo.avatar
-                : userInfo?.avatar
-                  ? `data:image/png;base64,${userInfo.avatar}`
-                  : 'https://i.pravatar.cc/150?u=' + (auth?.user?.username || 'default')
-          }}
-          style={styles.avatar}
-        />
-        <Text style={styles.phone}>{userInfo?.tenNhanVien}</Text>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Đổi ảnh đại diện" onPress={() => { void changeAvatar(); }} disabled={avatarSaving} activeOpacity={0.85} style={styles.avatarButton}>
+          {resolveAvatarUri(userInfo?.avatar || auth?.user?.avatar) ? <Image source={{uri: resolveAvatarUri(userInfo?.avatar || auth?.user?.avatar)}} style={styles.avatar} /> : <View style={[styles.avatar, styles.avatarFallback, {backgroundColor: avatarColorFor(accountId)}]}><Text style={styles.avatarInitials}>{initialsFor(userInfo?.tenNhanVien || auth?.user?.name || accountId)}</Text></View>}
+          <View style={styles.avatarCamera}>{avatarSaving ? <ActivityIndicator size="small" color="#fff" /> : <Icon name="camera" size={15} color="#fff" />}</View>
+        </TouchableOpacity>
+        <Text style={styles.phone}>{userInfo?.tenNhanVien || auth?.user?.name || accountId}</Text>
+        <Text style={{fontSize: 12, color: '#8793a0', marginTop: 3}}>Chạm ảnh để đổi ảnh đại diện</Text>
       </View>
       <View style={styles.sectionList}>
         {sections.map((item) => (

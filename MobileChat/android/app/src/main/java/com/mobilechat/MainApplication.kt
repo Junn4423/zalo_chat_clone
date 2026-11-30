@@ -23,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
               add(VoiceRecorderPackage())
               add(MobileChatLocationPackage())
               add(CallAudioPackage())
+              add(ChatBubblePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

@@ -14,6 +14,7 @@ export default function AppNavigator() {
   const [sessionReady, setSessionReady] = useState(false);
   const [navigationReady, setNavigationReady] = useState(false);
   const [pendingInvite, setPendingInvite] = useState<InviteTarget | null>(null);
+  const [pendingBubbleChat, setPendingBubbleChat] = useState<{roomId: string; chatType: string; chatName: string} | null>(null);
   const auth = useAuthStore(state => state.auth);
 
   const openInvite = useCallback(async (invite: InviteTarget) => {
@@ -69,6 +70,17 @@ export default function AppNavigator() {
 
   useEffect(() => {
     const handleInvite = (url?: string | null) => {
+      const bubble = String(url || '').match(/^mobilechat:\/\/chat\/([^?#]+)(?:\?([^#]*))?/i);
+      if (bubble) {
+        const query = new URLSearchParams(bubble[2] || '');
+        let roomId = bubble[1];
+        try { roomId = decodeURIComponent(roomId); } catch {}
+        const target = {roomId, chatType: query.get('type') === 'group' ? 'group' : 'individual', chatName: query.get('title') || 'Cuộc trò chuyện'};
+        if (navigationReady && useAuthStore.getState().auth?.token) {
+          navigationRef.navigate('ChatList', {screen: 'ChatDetail', params: {chatId: target.roomId, chatType: target.chatType, chatName: target.chatName}});
+        } else setPendingBubbleChat(target);
+        return;
+      }
       const invite = parseInviteLink(url);
       if (!invite) return;
       if (navigationReady && useAuthStore.getState().auth?.token) {
@@ -87,6 +99,12 @@ export default function AppNavigator() {
     void openInvite(pendingInvite);
     setPendingInvite(null);
   }, [auth?.token, navigationReady, openInvite, pendingInvite, sessionReady]);
+
+  useEffect(() => {
+    if (!sessionReady || !navigationReady || !auth?.token || !pendingBubbleChat) return;
+    navigationRef.navigate('ChatList', {screen: 'ChatDetail', params: {chatId: pendingBubbleChat.roomId, chatType: pendingBubbleChat.chatType, chatName: pendingBubbleChat.chatName}});
+    setPendingBubbleChat(null);
+  }, [auth?.token, navigationReady, pendingBubbleChat, sessionReady]);
 
   return (
     <NavigationContainer ref={navigationRef} onReady={() => setNavigationReady(true)}>

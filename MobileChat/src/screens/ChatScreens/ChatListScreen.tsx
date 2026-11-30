@@ -1,5 +1,5 @@
 ﻿import React, { useEffect, useState, useRef } from "react";
-import { View, Text, FlatList, ScrollView, TouchableOpacity, Vibration, Image, Alert } from "react-native";
+import { View, Text, FlatList, ScrollView, TouchableOpacity, Vibration, Image, Alert, NativeModules } from "react-native";
 import Icon from 'react-native-vector-icons/FontAwesome';
 import { useFocusEffect } from "@react-navigation/native";
 import PushNotification from "react-native-push-notification";
@@ -29,6 +29,8 @@ import {ConversationSnapshot, loadConversationSnapshot, saveConversationSnapshot
 import {getVisibleCachedRoomIds} from "../../utils/chatRoomSync";
 import {getNotificationPreferences, subscribeNotificationPreferences} from "../../services/notificationPreferences";
 import {parseInviteLink} from "../../utils/friendInvite";
+import {avatarColorFor, initialsFor, resolveAvatarUri} from '../../utils/avatar';
+import {isChatBubbleEnabled, setChatBubbleEnabled} from '../../services/chatBubbles';
 
 const hasRealMessage = (message: any) => Boolean(message && (message._id || message.timestamp || message.createdAt || message.content || message.fileMeta?.fileUrl));
 
@@ -64,19 +66,6 @@ const formatConversationTime = (value?: string | number | Date) => {
   yesterday.setDate(today.getDate() - 1);
   if (isSameDay(date, yesterday)) return 'Hôm qua';
   return date.toLocaleDateString('vi-VN', {day: '2-digit', month: '2-digit'});
-};
-
-const initialsFor = (name?: string) => {
-  const words = String(name || '').trim().replace(/[_-]+/g, ' ').split(/\s+/).filter(Boolean);
-  if (!words.length) return '?';
-  if (words.length === 1) return words[0].slice(0, 2).toLocaleUpperCase();
-  return `${words[0][0]}${words[words.length - 1][0]}`.toLocaleUpperCase();
-};
-
-const avatarColorFor = (key?: string) => {
-  const palette = ['#dceafe', '#e6e1ff', '#d9f2ea', '#ffeadc', '#fce1ec', '#e1edf1'];
-  const hash = Array.from(String(key || '?')).reduce((total, char) => total + char.charCodeAt(0), 0);
-  return palette[hash % palette.length];
 };
 
 export default function ChatListScreen({ navigation }: { navigation: any }) {
@@ -122,6 +111,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const currentUsersRef = useRef<User[]>([]);
   const currentRoomIdsRef = useRef<Record<string, string>>({});
   const currentGroupIdsRef = useRef<Set<string>>(new Set());
+  const bubbleRoomMetaRef = useRef<Record<string, {title: string; type: string}>>({});
   const hiddenRoomIdsRef = useRef<Set<string>>(new Set());
   const mutedRoomIdsRef = useRef<Set<string>>(new Set());
   const muteExpiryRef = useRef<Record<string, string | null>>({});
@@ -181,6 +171,10 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     currentUsersRef.current = cachedUsers;
     currentRoomIdsRef.current = visibleCachedRoomIds;
     currentGroupIdsRef.current = new Set(cachedGroups.filter((room: any) => !cachedHiddenSet.has(String(room._id))).map((room: any) => String(room._id)));
+    bubbleRoomMetaRef.current = {
+      ...Object.fromEntries(cachedGroups.map((room: any) => [String(room._id), {title: room.name || 'Nhóm chat', type: 'group'}])),
+      ...Object.fromEntries(cachedConversations.map((room: any) => [String(room.roomId || room._id), {title: room.tenNhanVien || room.userId || 'Cuộc trò chuyện', type: 'individual'}])),
+    };
     visibleRoomIdsRef.current = getVisibleCachedRoomIds(cachedRoomIds, cachedGroups, cachedHiddenRoomIds);
     mutedRoomIdsRef.current = new Set([...cachedGroups, ...cachedConversations].filter((room: any) => room.isMuted).map((room: any) => String(room._id || room.roomId)));
     muteExpiryRef.current = Object.fromEntries([...cachedGroups, ...cachedConversations].filter((room: any) => room.isMuted).map((room: any) => [String(room._id || room.roomId), room.mutedUntil || null]));
@@ -365,6 +359,10 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     currentRoomIdsRef.current = {
       ...roomIdMap,
       ...Object.fromEntries(rooms.map(room => [String(room._id), String(room._id)])),
+    };
+    bubbleRoomMetaRef.current = {
+      ...Object.fromEntries(groupsWithMsg.map((room: any) => [String(room._id), {title: room.name || 'Nhóm chat', type: 'group'}])),
+      ...Object.fromEntries(chats.map(room => [String(room.roomId), {title: room.tenNhanVien || room.userId, type: 'individual'}])),
     };
     for (const room of rooms) {
       if (room._id) setUnreadCount(String(room._id), Number(room.unreadCount) || 0);
@@ -649,6 +647,14 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
           });
         }
 
+        if (isChatBubbleEnabled(String(auth?.user?.username || ''), messageRoomId)) {
+          const roomMeta = bubbleRoomMetaRef.current[messageRoomId];
+          const chatType = roomMeta?.type || (currentGroupIdsRef.current.has(messageRoomId) ? 'group' : 'individual');
+          const title = roomMeta?.title || String(msg.from || 'Tin nhắn mới');
+          const preview = preferences.previewEnabled ? (msg.content || formatLastMessagePreview(msg, auth?.user?.username)) : 'Bạn có tin nhắn mới';
+          void NativeModules.MobileChatBubble?.showBubble?.(messageRoomId, title, preview, chatType).catch(() => undefined);
+        }
+
         if (msg.roomId && socket) {
           console.log("Requesting unread count for:", msg.roomId);
           getUnreadCount(msg.roomId);
@@ -921,6 +927,15 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       if (!roomId || typeof data?.name !== 'string') return;
       noteSocketListMutation();
       setGroupChats(previous => previous.map(group => String(group._id) === roomId ? {...group, name: data.name} : group));
+      if (bubbleRoomMetaRef.current[roomId]) bubbleRoomMetaRef.current[roomId].title = data.name;
+    };
+    const avatarUpdatedHandler = (data: any) => {
+      const userId = String(data?.userId || '');
+      const avatar = typeof data?.avatar === 'string' ? data.avatar : '';
+      if (!userId || !avatar) return;
+      currentUsersRef.current = currentUsersRef.current.map(user => user.userId === userId ? {...user, avatar} : user);
+      setUsers(previous => previous.map(user => user.userId === userId ? {...user, avatar} : user));
+      setConversationUsers(previous => previous.map(user => user.userId === userId ? {...user, avatar} : user));
     };
     const preferenceChangedHandler = (data: any) => {
       const roomId = String(data?.roomId || '');
@@ -954,6 +969,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       }
     };
     socket?.on('groupRenamed', groupRenamedHandler);
+    socket?.on('userAvatarUpdated', avatarUpdatedHandler);
     socket?.on('chatPreferenceChanged', preferenceChangedHandler);
     socket?.on('groupImageChanged', (data: any) => {
       const roomId = String(data?.roomId || '');
@@ -1172,22 +1188,46 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
         Alert.alert('Không cập nhật được cuộc trò chuyện', error?.response?.data?.error || 'Vui lòng thử lại.');
       }
     };
+    const openNotificationOptions = () => {
+      const accountId = String(auth?.user?.username || '');
+      const bubbleEnabled = isChatBubbleEnabled(accountId, roomId);
+      Alert.alert(item.name || item.tenNhanVien || 'Cuộc trò chuyện', 'Thông báo và bong bóng chat', [
+        {text: item.isMuted ? 'Bật thông báo' : 'Tắt thông báo', onPress: () => { void apply('mute'); }},
+        {text: bubbleEnabled ? 'Tắt bong bóng chat' : 'Bật bong bóng chat', onPress: () => {
+          const nextEnabled = !bubbleEnabled;
+          setChatBubbleEnabled(accountId, roomId, nextEnabled);
+          if (!nextEnabled) {
+            NativeModules.MobileChatBubble?.dismissBubble?.(roomId);
+            return;
+          }
+          const chatType = item.groupImage || item.type === 'group' ? 'group' : 'individual';
+          const title = item.name || item.tenNhanVien || item.userId || 'Cuộc trò chuyện';
+          const preview = formatLastMessagePreview(item.lastMessage || lastMessages[item.userId], auth?.user?.username);
+          const bubbleModule = NativeModules.MobileChatBubble;
+          if (typeof bubbleModule?.showBubble !== 'function') {
+            Alert.alert('Thiết bị chưa hỗ trợ', 'Bong bóng chat cần Android 10 trở lên.');
+            return;
+          }
+          void bubbleModule.showBubble(roomId, title, preview, chatType).then((ready: boolean) => {
+            if (!ready) Alert.alert('Bật bong bóng chat', 'Android đang tắt quyền bong bóng cho ứng dụng. Mở cài đặt thông báo để bật.', [
+              {text: 'Để sau', style: 'cancel'},
+              {text: 'Mở cài đặt', onPress: () => bubbleModule.openBubbleSettings?.()},
+            ]);
+          }).catch(() => Alert.alert('Không bật được bong bóng chat', 'Thiết bị cần Android 10 trở lên và cho phép thông báo bong bóng.'));
+        }},
+        {text: 'Hủy', style: 'cancel'},
+      ]);
+    };
     Alert.alert(item.name || item.tenNhanVien || 'Cuộc trò chuyện', 'Tùy chọn', [
       {text: item.isPinned ? 'Bỏ ghim' : 'Ghim lên đầu', onPress: () => { void apply('pin'); }},
-      {text: item.isMuted ? 'Bật thông báo' : 'Tắt thông báo', onPress: () => { void apply('mute'); }},
+      {text: 'Thông báo và bong bóng chat', onPress: openNotificationOptions},
       {text: 'Hủy', style: 'cancel'},
     ]);
   };
 
   // Helper function để render avatar với online indicator
   const renderAvatar = (avatarUri: string | undefined, userId: string, isOnline: boolean = false, displayName?: string, compact = false) => {
-    const imageUri = avatarUri
-      ? /^(https?:|data:|file:|content:)/i.test(avatarUri)
-        ? avatarUri
-        : /^(\/)?uploads\//i.test(avatarUri)
-          ? `${constants.API_URLS.LAY_ANH}${avatarUri.replace(/^\/+/, '').replace(/^uploads\//i, '')}`
-          : `data:image/png;base64,${avatarUri}`
-      : undefined;
+    const imageUri = resolveAvatarUri(avatarUri);
     return (
       <View style={[styles.avatarBox, compact && styles.avatarCompact]}>
         {imageUri ? <Image source={{uri: imageUri}} style={styles.avatar} /> : <View style={[styles.avatar, {backgroundColor: avatarColorFor(userId), alignItems: 'center', justifyContent: 'center'}]}><Text style={{fontSize: 17, color: '#42627f', fontWeight: '700'}}>{initialsFor(displayName || userId)}</Text></View>}

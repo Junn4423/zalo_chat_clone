@@ -13,6 +13,43 @@ import {
   cleanupOfflineUsersService
 } from '../../services/user.service.js';
 
+export const updateUserAvatar = async (req, res) => {
+  const file = req.file;
+  if (!file?.buffer?.length) return res.status(400).json({error: 'Hãy chọn ảnh trước khi tải lên'});
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(String(file.mimetype || '').toLowerCase())) {
+    return res.status(415).json({error: 'Chỉ hỗ trợ ảnh JPG, PNG, WEBP hoặc GIF'});
+  }
+  const imageApiToken = String(process.env.CHAT_AVATAR_IMAGE_API_TOKEN || '').trim();
+  if (!imageApiToken) return res.status(503).json({error: 'Dịch vụ ảnh chưa được cấu hình trên máy chủ'});
+  try {
+    const uploadUrl = process.env.CHAT_AVATAR_IMAGE_UPLOAD_URL || 'http://192.168.1.87/createtoken/index.php';
+    const response = await fetch(uploadUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'SOF-User-Token': imageApiToken,
+        SOFUser: String(process.env.CHAT_AVATAR_IMAGE_USER || req.userId),
+        SOFToken: String(process.env.CHAT_AVATAR_IMAGE_USER_TOKEN || ''),
+      },
+      body: JSON.stringify({ImgSOF: file.buffer.toString('base64'), TokenSOF: ''}),
+      signal: AbortSignal.timeout(25000),
+    });
+    const result = await response.json().catch(() => null);
+    const imageToken = String(result?.TokenSOF || result?.token || '').trim();
+    if (!response.ok || result?.success !== true || !imageToken) {
+      return res.status(502).json({error: result?.message || result?.error || 'Dịch vụ ảnh không nhận ảnh tải lên'});
+    }
+    const publicBase = String(process.env.CHAT_AVATAR_IMAGE_PUBLIC_BASE_URL || 'https://sof.com.vn/loadimage/').replace(/\/?$/, '/');
+    const avatar = `${publicBase}${encodeURIComponent(imageToken)}`;
+    const user = await User.findOneAndUpdate({lv001: req.userId}, {$set: {avatar}}, {new: true}).select('lv001 avatar').lean();
+    if (!user) return res.status(404).json({error: 'Không tìm thấy tài khoản'});
+    req.app.get('io')?.emit('userAvatarUpdated', {userId: user.lv001, avatar: user.avatar});
+    res.json({success: true, avatar: user.avatar});
+  } catch {
+    res.status(502).json({error: 'Không kết nối được tới dịch vụ ảnh'});
+  }
+};
+
 const verifyStoredHiddenChatPin = async (userId, user, pin) => {
   const lockedUntil = user.hiddenChatPinLockedUntil ? new Date(user.hiddenChatPinLockedUntil) : null;
   if (lockedUntil && lockedUntil > new Date()) {

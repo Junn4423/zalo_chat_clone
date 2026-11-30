@@ -27,6 +27,10 @@ export const styles = StyleSheet.create({
     borderColor: "#2179ee",
     backgroundColor: "#eee",
   },
+  avatarButton: {width: 92, height: 92, marginBottom: 12},
+  avatarFallback: {alignItems: 'center', justifyContent: 'center'},
+  avatarInitials: {fontSize: 25, color: '#42627f', fontWeight: '700'},
+  avatarCamera: {position: 'absolute', right: -1, bottom: 10, width: 30, height: 30, borderRadius: 15, backgroundColor: '#2179ee', borderWidth: 2, borderColor: '#fff', alignItems: 'center', justifyContent: 'center'},
   name: {
     fontSize: 22,
     fontWeight: "bold",

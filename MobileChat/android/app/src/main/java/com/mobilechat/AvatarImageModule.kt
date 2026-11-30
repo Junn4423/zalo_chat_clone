@@ -27,8 +27,9 @@ class AvatarImageModule(context: ReactApplicationContext) : ReactContextBaseJava
       val uri = Uri.parse(imageUri)
       val resolver = reactApplicationContext.contentResolver
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-      resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+      val boundsStream = resolver.openInputStream(uri)
         ?: throw IllegalArgumentException("Không đọc được ảnh đã chọn")
+      boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
       if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Ảnh không hợp lệ")
 
       var sample = 1

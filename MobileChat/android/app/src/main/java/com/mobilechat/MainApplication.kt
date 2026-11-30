@@ -24,6 +24,7 @@ class MainApplication : Application(), ReactApplication {
               add(MobileChatLocationPackage())
               add(CallAudioPackage())
               add(ChatBubblePackage())
+              add(AvatarImagePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

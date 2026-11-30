@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ActivityIndicator, Alert, Modal, Switch, TextInput, StyleSheet } from "react-native";
+import { ActivityIndicator, Alert, Modal, Switch, TextInput, StyleSheet, NativeModules } from "react-native";
 import { View, Text, Image, TouchableOpacity, ScrollView } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import Icon from "react-native-vector-icons/FontAwesome";
@@ -134,7 +134,7 @@ export default function UserScreen({ onLogout }: Props) {
   const openHelp = () => setHelpVisible(true);
 
   const changeAvatar = async () => {
-    const result = await launchImageLibrary({mediaType: 'photo', selectionLimit: 1, maxWidth: 1024, maxHeight: 1024, quality: 0.8});
+    const result = await launchImageLibrary({mediaType: 'photo', selectionLimit: 1, maxWidth: 768, maxHeight: 768, quality: 0.5});
     if (result.didCancel) return;
     const asset = result.assets?.[0];
     if (result.errorCode || !asset?.uri) {
@@ -148,7 +148,14 @@ export default function UserScreen({ onLogout }: Props) {
     }
     setAvatarSaving(true);
     try {
-      const uploaded = await updateMyAvatar({uri: asset.uri, name: asset.fileName || `avatar-${Date.now()}.jpg`, type});
+      const compressor = NativeModules.MobileChatAvatarImage;
+      const compressed = typeof compressor?.compressForAvatar === 'function'
+        ? await compressor.compressForAvatar(asset.uri, 512 * 1024)
+        : {uri: asset.uri, name: asset.fileName || `avatar-${Date.now()}.jpg`, type, size: asset.fileSize || 0};
+      if (!compressed?.uri || (compressed.size > 0 && compressed.size > 512 * 1024)) {
+        throw new Error('Ảnh vẫn lớn hơn giới hạn 512 KB sau khi nén. Hãy chọn ảnh khác rồi thử lại.');
+      }
+      const uploaded = await updateMyAvatar({uri: compressed.uri, name: compressed.name || asset.fileName || `avatar-${Date.now()}.jpg`, type: compressed.type || type});
       setUserInfo((current: any) => ({...(current || {}), avatar: uploaded.avatar}));
       useAuthStore.setState(state => state.auth ? {auth: {...state.auth, user: {...state.auth.user, avatar: uploaded.avatar}}} : state);
     } catch (error: any) {

@@ -31,12 +31,16 @@ export const updateUserAvatar = async (req, res) => {
         SOFUser: String(process.env.CHAT_AVATAR_IMAGE_USER || req.userId),
         SOFToken: String(process.env.CHAT_AVATAR_IMAGE_USER_TOKEN || ''),
       },
-      body: JSON.stringify({ImgSOF: file.buffer.toString('base64'), TokenSOF: ''}),
+      body: JSON.stringify({
+        ImgSOF: file.buffer.toString('base64'),
+        userAppLoginName: String(req.userId),
+        appName: 'KHACHSAN',
+      }),
       signal: AbortSignal.timeout(25000),
     });
     const result = await response.json().catch(() => null);
-    const imageToken = String(result?.TokenSOF || result?.token || '').trim();
-    if (!response.ok || result?.success !== true || !imageToken) {
+    const imageToken = String(result?.TokenSOF || result?.token || result?.data?.TokenSOF || result?.data?.token || '').trim();
+    if (!response.ok || !imageToken) {
       return res.status(502).json({error: result?.message || result?.error || 'Dịch vụ ảnh không nhận ảnh tải lên'});
     }
     const publicBase = String(process.env.CHAT_AVATAR_IMAGE_PUBLIC_BASE_URL || 'https://sof.com.vn/loadimage/').replace(/\/?$/, '/');

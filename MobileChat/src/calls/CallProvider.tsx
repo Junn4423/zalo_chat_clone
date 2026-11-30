@@ -1,5 +1,5 @@
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
-import {Alert, Modal, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {Alert, Modal, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {mediaDevices, MediaStream, RTCIceCandidate, RTCPeerConnection, RTCSessionDescription, RTCView} from 'react-native-webrtc';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import {useAuthStore} from '../auth/store/login.store';
@@ -8,7 +8,7 @@ import {getHiddenChatAccessToken} from '../services/hiddenChatAccess';
 
 type Phase = 'incoming' | 'ringing' | 'connecting' | 'connected';
 type Participant = {id: string; name: string};
-type Call = {id: string; roomId: string; peer: string; video: boolean; group: boolean; joined: boolean; phase: Phase; participants: Participant[]};
+type Call = {id: string; roomId: string; peer: string; video: boolean; group: boolean; joined: boolean; phase: Phase; peerOnline?: boolean; participants: Participant[]};
 type Signal = {
   kind: 'invite' | 'accept' | 'decline' | 'busy' | 'end' | 'member-left' | 'offer' | 'answer' | 'candidate';
   callId: string; video?: boolean; group?: boolean; sdp?: any; candidate?: any; to?: string; participants?: Participant[];
@@ -20,6 +20,7 @@ type StartCall = (roomId: string, peer: string, video: boolean, roomType: string
 const CallContext = createContext<StartCall>(() => {});
 export const useStartCall = () => useContext(CallContext);
 const iceServers = [{urls: 'stun:stun.l.google.com:19302'}];
+const callAudio = NativeModules.MobileChatCallAudio as {start: (mode: string) => void; stop: () => void} | undefined;
 
 const normalizeParticipants = (items?: Participant[]) => {
   if (!Array.isArray(items)) return [];
@@ -58,6 +59,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   }, []);
   const release = useCallback(() => {
     current.current = null;
+    callAudio?.stop();
     if (timeout.current) clearTimeout(timeout.current);
     timeout.current = null;
     for (const peerId of Array.from(peerConnections.current.keys())) closePeer(peerId);
@@ -162,6 +164,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   const accept = async () => {
     const c = current.current;
     if (!c || c.phase !== 'incoming' || c.joined) return;
+    callAudio?.stop();
     const connecting: Call = {...c, phase: 'connecting', joined: true};
     update(connecting); expire(connecting);
     try {
@@ -200,18 +203,21 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       group: roomType === 'group',
       joined: true,
       phase: 'ringing',
+      peerOnline: false,
       participants: [myParticipant],
     };
-    update(c); expire(c);
+    update(c); expire(c); callAudio?.start('outgoing_offline');
     emitSignal(c, {kind: 'invite', video, group: c.group}, (error, result) => {
       if (current.current?.id !== c.id || current.current.phase !== 'ringing') return;
-      if (error || !result?.success || !result.peerOnline) {
+      if (error || !result?.success) {
         release();
-        Alert.alert('Không thể gọi', result?.error || 'Người nhận chưa kết nối.');
+        Alert.alert('Kh\u00f4ng th\u1ec3 g\u1ecdi', result?.error || 'Kh\u00f4ng th\u1ec3 k\u1ebft n\u1ed1i \u0111\u1ec3 g\u1ecdi.');
         return;
       }
       const participants = normalizeParticipants(result.participants);
-      update({...current.current, participants});
+      const peerOnline = !!result.peerOnline;
+      callAudio?.start(peerOnline ? 'outgoing_online' : 'outgoing_offline');
+      update({...current.current, peerOnline, participants});
     });
   };
 
@@ -241,7 +247,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           phase: 'incoming',
           participants,
         };
-        update(c); expire(c); return;
+        update(c); expire(c); callAudio?.start('incoming'); return;
       }
       if (!c || c.id !== data.callId || c.roomId !== roomId) return;
       if (data.to && data.to !== myId) return;
@@ -268,7 +274,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       try {
         if (data.kind === 'accept') {
           const participants = normalizeParticipants(data.participants);
-          const next: Call = {...c, participants, phase: c.phase === 'ringing' && c.group ? 'connecting' : c.phase};
+          if (c.phase === 'ringing') callAudio?.stop();
+          const next: Call = {...c, participants, phase: c.phase === 'ringing' ? 'connecting' : c.phase};
           update(next);
           if (next.joined) void negotiateWithParticipants(next, participants);
         } else if (data.kind === 'offer' && data.sdp) {
@@ -358,7 +365,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         <Text style={styles.name}>{call?.group ? call.peer : call?.peer}</Text>
         <Text style={styles.status}>
           {call?.phase === 'incoming' ? `Cuộc gọi ${call.video ? 'video' : 'thoại'} đến` :
-            call?.phase === 'ringing' ? 'Đang gọi…' : call?.phase === 'connecting' ? 'Đang kết nối…' : 'Đang trò chuyện'}
+            call?.phase === 'ringing' ? (call.peerOnline ? '\u0110ang g\u1ecdi\u2026' : '\u0110ang k\u1ebft n\u1ed1i\u2026') : call?.phase === 'connecting' ? '\u0110ang k\u1ebft n\u1ed1i\u2026' : '\u0110ang tr\u00f2 chuy\u1ec7n'}
         </Text>
         {call?.group && <>
           <Text style={styles.participantCount}>{call.participants.length} người tham gia</Text>

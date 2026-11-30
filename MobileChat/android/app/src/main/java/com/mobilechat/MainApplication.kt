@@ -22,6 +22,7 @@ class MainApplication : Application(), ReactApplication {
               // add(MyReactNativePackage())
               add(VoiceRecorderPackage())
               add(MobileChatLocationPackage())
+              add(CallAudioPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useState, useEffect, useRef } from "react";
-import { View, Text, TouchableOpacity, TextInput, ScrollView, KeyboardAvoidingView, Platform, Modal, Image, Linking, PermissionsAndroid, Alert, ActivityIndicator, NativeModules, Share, Dimensions, AppState, StyleSheet } from "react-native";
+import { View, Text, TouchableOpacity, TextInput, ScrollView, KeyboardAvoidingView, Keyboard, Platform, Modal, Image, Linking, PermissionsAndroid, Alert, ActivityIndicator, NativeModules, Share, Dimensions, AppState, StatusBar, StyleSheet } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import {errorCodes as documentPickerErrorCodes, isErrorWithCode as isDocumentPickerError, pick as pickDocument, types as documentTypes} from '@react-native-documents/picker';
 import Icon from "react-native-vector-icons/FontAwesome";
@@ -201,6 +201,17 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const insets = useSafeAreaInsets();
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSubscription = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSubscription = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, []);
   const { chatId } = route.params;
   const hiddenChatAccessToken = route.params?.hiddenChatAccessToken;
   useEffect(() => {
@@ -1720,10 +1731,11 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   );
 
   return (
+    <View style={{flex: 1, paddingBottom: keyboardVisible ? 0 : insets.bottom, backgroundColor: '#fff'}}>
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 50 : 70}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 50 : insets.bottom + (StatusBar.currentHeight ?? 0) + 16}
     >
       {liveShareSession && <View style={{minHeight: 48, paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#eaf3ff', borderBottomWidth: 1, borderBottomColor: '#d2e5fb'}}>
         <View style={{flexDirection: 'row', alignItems: 'center', flex: 1}}><Icon name="location-arrow" size={15} color="#2179ee" /><Text style={{marginLeft: 8, color: '#245b91', fontSize: 13, fontWeight: '600'}}>Đang chia sẻ vị trí trực tiếp</Text></View>
@@ -2067,8 +2079,8 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
           );
         })}
       </ScrollView>
-      {showScrollToBottom && <TouchableOpacity accessibilityLabel="Xuống tin nhắn mới nhất" onPress={() => scrollRef.current?.scrollToEnd({animated: true})} style={{position: 'absolute', right: 16, bottom: insets.bottom + 80, width: 40, height: 40, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', elevation: 4}}><Icon name="angle-double-down" size={22} color="#2179ee" /></TouchableOpacity>}
-      <View style={[styles.inputContainer, { flexDirection: 'column', alignItems: 'stretch', paddingBottom: insets.bottom + 8 }]}>
+      {showScrollToBottom && <TouchableOpacity accessibilityLabel="Xuống tin nhắn mới nhất" onPress={() => scrollRef.current?.scrollToEnd({animated: true})} style={{position: 'absolute', right: 16, bottom: 80, width: 40, height: 40, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', elevation: 4}}><Icon name="angle-double-down" size={22} color="#2179ee" /></TouchableOpacity>}
+      <View style={[styles.inputContainer, { flexDirection: 'column', alignItems: 'stretch', paddingBottom: 8 }]}>
         {(replyTarget || editTarget) && (
           <View style={styles.replyComposer}>
             <View style={styles.replyComposerText}>
@@ -2530,5 +2542,6 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         backgroundColor="black"
       />
     </KeyboardAvoidingView>
+    </View>
   );
 }

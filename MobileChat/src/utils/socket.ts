@@ -63,6 +63,9 @@ import {enqueueOutboxMessage, getOutboxMessages, markOutboxAttempted, removeOutb
 import type {OutboxMessage} from '../services/ChatAPI/outbox';
 import {getHiddenChatAccessToken} from '../services/hiddenChatAccess';
 
+// Keep the Socket.IO namespace at `/` while routing its Engine.IO transport
+// through the public API's reverse-proxy path.
+const socketOrigin = constants.API_ORIGIN.match(/^[a-z]+:\/\/[^/]+/i)?.[0] || constants.API_ORIGIN;
 
 export let socket: Socket | null = null;
 let outboxAccountId = '';
@@ -130,7 +133,7 @@ export const connectSocket = (
   }
 
   if (!socket) {
-    const createdSocket = io(constants.API_ORIGIN, {
+    const createdSocket = io(socketOrigin, {
       path: constants.API_SOCKET_PATH,
       transports: ["websocket"],
       auth: { userId: normalizedUserId, token: chatToken },
@@ -143,6 +146,17 @@ export const connectSocket = (
     });
     socket = createdSocket;
     outboxAccountId = normalizedUserId;
+
+    createdSocket.on('connect_error', error => {
+      if (socket === createdSocket) {
+        console.warn('Socket connection failed:', error.message);
+      }
+    });
+    createdSocket.on('disconnect', reason => {
+      if (socket === createdSocket && reason !== 'io client disconnect') {
+        console.warn('Socket disconnected:', reason);
+      }
+    });
 
     // Reply to the backend's application heartbeat so it can keep lastActive fresh.
     createdSocket.on('ping', timestamp => {

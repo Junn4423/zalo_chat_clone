@@ -6,7 +6,9 @@ import ChatPreference from '../models/ChatPreference.js';
 import mongoose from 'mongoose';
 import fs from 'fs';
 import path from 'path';
+import {createHash, randomBytes} from 'node:crypto';
 import { fileURLToPath } from 'url';
+import GroupInvite from '../models/GroupInvite.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -106,6 +108,62 @@ const requireGroupManager = async (room, userId) => {
   if (String(room.createdBy) !== String(userId) && !isGroupAdmin && user?.role !== 'admin') {
     throw Object.assign(new Error('Bạn không có quyền quản lý nhóm'), {status: 403});
   }
+};
+
+const GROUP_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const createGroupInviteService = async ({roomId, userId}) => {
+  if (!mongoose.Types.ObjectId.isValid(roomId)) throw Object.assign(new Error('Phòng chat không hợp lệ'), {status: 400});
+  const room = await Room.findOne({_id: roomId, type: 'group', participants: userId, deletedAt: null});
+  if (!room) throw Object.assign(new Error('Không tìm thấy nhóm hoặc bạn không phải thành viên'), {status: 404});
+  await requireGroupManager(room, userId);
+
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + GROUP_INVITE_TTL_MS);
+  await GroupInvite.create({
+    roomId: room._id,
+    tokenHash: createHash('sha256').update(token).digest('hex'),
+    createdBy: String(userId),
+    expiresAt,
+  });
+  return {roomId: String(room._id), name: room.name || 'Nhóm', groupImage: room.groupImage || null, token, expiresAt};
+};
+
+export const joinGroupByInviteService = async ({token, userId, io}) => {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{32,120}$/.test(token)) {
+    throw Object.assign(new Error('Liên kết mời không hợp lệ'), {status: 400});
+  }
+  const invite = await GroupInvite.findOne({
+    tokenHash: createHash('sha256').update(token).digest('hex'),
+    revokedAt: null,
+    expiresAt: {$gt: new Date()},
+  }).lean();
+  if (!invite) throw Object.assign(new Error('Liên kết mời đã hết hạn hoặc bị thu hồi'), {status: 404});
+
+  const currentRoom = await Room.findOne({_id: invite.roomId, type: 'group', deletedAt: null}).select('_id participants').lean();
+  if (!currentRoom) throw Object.assign(new Error('Nhóm này không còn tồn tại'), {status: 404});
+  const wasMember = (currentRoom.participants || []).some(id => String(id) === String(userId));
+  const room = wasMember
+    ? await Room.findById(invite.roomId)
+    : await Room.findOneAndUpdate(
+      {_id: invite.roomId, type: 'group', deletedAt: null},
+      {$addToSet: {participants: String(userId)}},
+      {new: true},
+    );
+  if (!room) throw Object.assign(new Error('Nhóm này không còn tồn tại'), {status: 404});
+
+  const joined = !wasMember;
+  const roomId = String(room._id);
+  for (const socket of io?.sockets?.sockets?.values?.() || []) {
+    if (String(socket.userId || '') !== String(userId)) continue;
+    const hidden = await ChatPreference.exists({userId: String(userId), roomId, hidden: true});
+    if (!hidden) socket.join(roomId);
+  }
+  if (joined) {
+    io?.to(roomId).emit('groupMembersUpdated', {roomId, participants: room.participants.map(String), added: [String(userId)]});
+    io?.to(String(userId)).emit('groupCreated', room.toObject());
+  }
+  return {roomId, name: room.name || 'Nhóm', groupImage: room.groupImage || null, type: 'group', joined};
 };
 
 export const getGroupMembersService = async (roomId, userId) => {

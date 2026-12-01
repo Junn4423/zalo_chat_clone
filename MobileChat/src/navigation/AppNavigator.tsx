@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {ActivityIndicator, Alert, Linking, View} from 'react-native';
+import {ActivityIndicator, Alert, Linking, NativeModules, View} from 'react-native';
 import {createNavigationContainerRef, NavigationContainer} from '@react-navigation/native';
 import AuthStack from './AuthStack';
 import MainTabs from './MainTabs';
@@ -9,6 +9,10 @@ import {InviteTarget, parseInviteLink} from '../utils/friendInvite';
 import {joinGroupByInvite} from '../services/ChatAPI/api';
 
 const navigationRef = createNavigationContainerRef<any>();
+const callKeepAlive = NativeModules.MobileChatCallKeepAlive as {
+  shouldRestoreCallSession: () => Promise<boolean>;
+  getSession: () => Promise<string | null>;
+} | undefined;
 
 export default function AppNavigator() {
   const [sessionReady, setSessionReady] = useState(false);
@@ -36,8 +40,23 @@ export default function AppNavigator() {
 
     const restoreSession = async () => {
       try {
+        // A call notification can launch the app after its React task has been
+        // dismissed. In that case, restore the encrypted native session just
+        // for this call even when the user did not enable persistent login.
+        const openedForCall = await callKeepAlive?.shouldRestoreCallSession();
         const token = await getToken();
         const persistedAuth = useAuthStore.getState().auth;
+
+        if (openedForCall && (!token || !persistedAuth?.token)) {
+          const sessionJson = await callKeepAlive?.getSession();
+          if (sessionJson) {
+            const session = JSON.parse(sessionJson);
+            if (session?.token && session?.user?.username) {
+              useAuthStore.getState().loginSuccess(session, false);
+              return;
+            }
+          }
+        }
 
         // The token and the persisted user session are written separately. Only
         // restore when both still describe the same login.

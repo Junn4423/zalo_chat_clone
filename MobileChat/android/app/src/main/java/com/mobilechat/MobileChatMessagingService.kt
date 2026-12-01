@@ -16,6 +16,9 @@ class MobileChatMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     val data = message.data
     if (data["type"] != "incoming_call") return
+    // Old server-side device tokens can still receive pushes after logout.
+    // The encrypted native session is the source of truth for showing a call.
+    if (CallSessionVault.read(this) == null) return
     val signal = JSONObject()
       .put("kind", "invite")
       .put("callId", data["callId"].orEmpty())

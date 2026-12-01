@@ -1,4 +1,4 @@
-import { getOrCreateOneToOneRoomService, createGroupService, getMyRoomsService, getMyGroupsService, getAllRoomsService, deleteRoomService, getGroupMembersService, addGroupMembersService, removeGroupMemberService, renameGroupService, setGroupImageService, setGroupAdminService, transferGroupOwnershipService, leaveGroupService, getRoomPreferenceService, setRoomMuteService, setRoomPinService, setRoomHiddenService, getMyHiddenRoomIdsService } from '../../services/room.service.js';
+import { getOrCreateOneToOneRoomService, createGroupService, getMyRoomsService, getMyGroupsService, getAllRoomsService, deleteRoomService, getGroupMembersService, addGroupMembersService, removeGroupMemberService, renameGroupService, setGroupImageService, setGroupAdminService, transferGroupOwnershipService, leaveGroupService, getRoomPreferenceService, setRoomMuteService, setRoomPinService, setRoomHiddenService, getMyHiddenRoomIdsService, createGroupInviteService, joinGroupByInviteService } from '../../services/room.service.js';
 import ChatPreference from '../../models/ChatPreference.js';
 
 // Tạo hoặc lấy phòng 1-1
@@ -212,6 +212,24 @@ export const getGroupMembers = async (req, res) => {
     res.json(members);
   } catch (error) {
     res.status(error.status || 500).json({error: error.message});
+  }
+};
+
+export const createGroupInvite = async (req, res) => {
+  try {
+    const invite = await createGroupInviteService({roomId: req.params.roomId, userId: req.userId});
+    res.status(201).json(invite);
+  } catch (error) {
+    res.status(error.status || 500).json({error: error.message || 'Không thể tạo liên kết mời nhóm'});
+  }
+};
+
+export const joinGroupByInvite = async (req, res) => {
+  try {
+    const result = await joinGroupByInviteService({token: req.body?.token, userId: req.userId, io: req.app.get('io')});
+    res.json(result);
+  } catch (error) {
+    res.status(error.status || 500).json({error: error.message || 'Không thể tham gia nhóm'});
   }
 };
 

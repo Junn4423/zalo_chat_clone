@@ -24,6 +24,8 @@ export const useAuthStore = create<AuthStore>()(
       },
       logout: () => {
         clearHiddenChatAccessToken();
+        const callKeepAlive = NativeModules.MobileChatCallKeepAlive;
+        if (typeof callKeepAlive?.stop === 'function') callKeepAlive.stop();
         const locationBridge = NativeModules.MobileChatLocation;
         if (typeof locationBridge?.stopLiveLocationService === 'function') {
           void locationBridge.stopLiveLocationService('', true).catch(() => {});

@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,6 +35,7 @@ class CallKeepAliveService : Service() {
     private const val PENDING_INVITE = "pending_invite"
     private const val DISMISSED_CALL = "dismissed_call"
     private const val NOTIFICATION_ID = 9060
+    private const val TAG = "MobileChatCallPresence"
     private const val API_URL = "https://login.sof.com.vn/mobilechat-api/api/calls/pending"
     private const val POLL_INTERVAL_MS = 4000L
   }
@@ -43,16 +45,19 @@ class CallKeepAliveService : Service() {
   @Volatile private var destroyed = false
   private var activeNotificationCallId = ""
   private var pollThreadRunning = false
+  private var pollCount = 0
   private val pollTask = object : Runnable {
     override fun run() {
       if (destroyed) return
       if (appActive || pollThreadRunning) {
+        if (pollCount++ % 15 == 0) Log.i(TAG, "Call polling paused: appActive=$appActive, pollBusy=$pollThreadRunning")
         handler.postDelayed(this, POLL_INTERVAL_MS)
         return
       }
       val session = CallSessionVault.read(this@CallKeepAliveService)
       val token = session?.optString("token").orEmpty()
       if (token.isBlank()) {
+        if (pollCount++ % 15 == 0) Log.w(TAG, "Skipping call poll: no saved session token")
         handler.postDelayed(this, POLL_INTERVAL_MS * 2)
         return
       }
@@ -87,6 +92,7 @@ class CallKeepAliveService : Service() {
       ACTION_APP_STATE -> {
         startPresence()
         appActive = intent?.getBooleanExtra(EXTRA_APP_ACTIVE, false) ?: false
+        Log.i(TAG, "App state changed: active=$appActive")
         getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE).edit()
           .putBoolean("app_active", appActive)
           .putLong("app_active_at", System.currentTimeMillis())
@@ -206,11 +212,16 @@ class CallKeepAliveService : Service() {
         setRequestProperty("Accept", "application/json")
         setRequestProperty("Cache-Control", "no-cache")
       }
-      if (connection.responseCode !in 200..299) return
+      val status = connection.responseCode
+      if (status !in 200..299) {
+        Log.w(TAG, "Pending-call poll failed: HTTP $status")
+        return
+      }
       val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
       val invites = JSONObject(response).optJSONArray("invites")
       val invitation = if (invites != null && invites.length() > 0) invites.optJSONObject(0) else null
       if (invitation == null) {
+        if (pollCount++ % 15 == 0) Log.i(TAG, "Call poll active: no pending invitations")
         clearPendingInvite()
         return
       }
@@ -221,6 +232,7 @@ class CallKeepAliveService : Service() {
       val signal = payload.optJSONObject("signal") ?: JSONObject()
       val callId = signal.optString("callId")
       if (callId.isBlank()) return
+      Log.i(TAG, "Received pending call invitation")
       val preferences = getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
       preferences.edit().putString(PENDING_INVITE, payload.toString()).apply()
       val dismissedId = preferences.getString(DISMISSED_CALL, "").orEmpty()
@@ -228,8 +240,9 @@ class CallKeepAliveService : Service() {
         activeNotificationCallId = callId
         showIncomingCall(payload, callId)
       }
-    } catch (_: Exception) {
+    } catch (error: Exception) {
       // Retry at the next interval; missed Wi-Fi does not stop the foreground service.
+      Log.w(TAG, "Pending-call poll error: ${error.javaClass.simpleName}")
     } finally {
       connection?.disconnect()
     }
@@ -295,6 +308,7 @@ class CallKeepAliveService : Service() {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     appActive = false
+    Log.i(TAG, "App task dismissed; keeping background call service running")
     getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE).edit()
       .putBoolean("app_active", false)
       .putLong("app_active_at", System.currentTimeMillis())

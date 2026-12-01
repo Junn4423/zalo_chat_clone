@@ -33,8 +33,6 @@ const callKeepAlive = NativeModules.MobileChatCallKeepAlive as {
   stop: () => void;
   setAppActive: (active: boolean) => void;
   consumePendingIncomingCall: () => Promise<string | null>;
-  getSession: () => Promise<string | null>;
-  shouldRestoreCallSession: () => Promise<boolean>;
   dismissIncomingCall: (callId: string) => void;
   getFirebaseToken: () => Promise<string | null>;
 } | undefined;
@@ -141,11 +139,16 @@ export function CallProvider({children}: {children: React.ReactNode}) {
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
-    if (!auth?.token || !auth.user?.username) return;
+    if (!auth?.token || !auth.user?.username) {
+      // The call presence service belongs to the authenticated session, not to
+      // the React screen lifecycle. Stop it only when the user actually logs out.
+      callKeepAlive?.stop();
+      return;
+    }
     let active = true;
     const startPresence = async () => {
       try {
-        if (Platform.Version >= 33) {
+        if (Number(Platform.Version) >= 33) {
           const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
           if (!(await PermissionsAndroid.check(permission))) await PermissionsAndroid.request(permission);
         }
@@ -181,34 +184,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     return () => {
       active = false;
       appStateSubscription.remove();
-      void callKeepAlive?.getFirebaseToken().then(firebaseToken => {
-        if (!firebaseToken) return;
-        return fetch(constants.API_URLS.PUSH_TOKEN, {
-          method: 'DELETE',
-          headers: {'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}`},
-          body: JSON.stringify({token: firebaseToken}),
-        });
-      }).catch(() => undefined);
-      callKeepAlive?.stop();
     };
   }, [auth?.token, auth?.user?.username, handleIncomingInvite]);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android' || auth?.token || !callKeepAlive) return;
-    let active = true;
-    void callKeepAlive.shouldRestoreCallSession().then(async shouldRestore => {
-      if (!active || !shouldRestore) return;
-      const sessionJson = await callKeepAlive.getSession();
-      if (!active || !sessionJson) return;
-      try {
-        const session = JSON.parse(sessionJson);
-        if (session?.token && session?.user?.username) useAuthStore.getState().loginSuccess(session, false);
-      } catch (error) {
-        console.warn('Unable to restore call session', error);
-      }
-    }).catch(error => console.warn('Unable to inspect incoming call session', error));
-    return () => { active = false; };
-  }, [auth?.token]);
 
   const requestMedia = useCallback(async (video: boolean) => {
     if (Platform.OS === 'android') {

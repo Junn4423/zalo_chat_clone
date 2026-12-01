@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useState, useEffect, useRef } from "react";
-import { View, Text, TouchableOpacity, TextInput, ScrollView, KeyboardAvoidingView, Keyboard, Platform, Modal, Image, Linking, PermissionsAndroid, Alert, ActivityIndicator, NativeModules, Share, Dimensions, AppState, StatusBar, StyleSheet } from "react-native";
+import { View, Text, TouchableOpacity, TextInput, ScrollView, KeyboardAvoidingView, Keyboard, Platform, Modal, Image, Linking, PermissionsAndroid, Alert, ActivityIndicator, NativeModules, Share, Dimensions, AppState, StatusBar, StyleSheet, useWindowDimensions } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import {errorCodes as documentPickerErrorCodes, isErrorWithCode as isDocumentPickerError, pick as pickDocument, types as documentTypes} from '@react-native-documents/picker';
 import Icon from "react-native-vector-icons/FontAwesome";
@@ -22,7 +22,7 @@ import type {OutboxMessage} from '../../services/ChatAPI/outbox';
 import {uploadInChunks} from '../../utils/uploadInChunks';
 import {clearHiddenChatAccessToken, getHiddenChatAccessToken, setHiddenChatAccessToken} from '../../services/hiddenChatAccess';
 import {API_ORIGIN} from '../../contents/Api_URL';
-import {cacheMessageMedia, hasUncachedMedia, type MediaMessage} from '../../services/ChatAPI/localMedia';
+import {cacheMessageMedia, hasUncachedMedia, keepPickedAttachmentLocal, type MediaMessage} from '../../services/ChatAPI/localMedia';
 
 const resolveApiAssetUrl = (value?: string | null) => {
   if (!value) return '';
@@ -191,6 +191,8 @@ const voiceRecorder = NativeModules.MobileChatVoiceRecorder as VoiceRecorderBrid
 const locationBridge = NativeModules.MobileChatLocation as LocationBridge | undefined;
 
 export default function ChatDetailScreen({ route, navigation }: { route: any, navigation: any }) {
+  const {width} = useWindowDimensions();
+  const isTabletLayout = width >= 900;
   // UI state
   const [imageViewerVisible, setImageViewerVisible] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
@@ -433,7 +435,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       } catch (error: any) {
         if (!mounted) return;
         console.warn('Không khởi chạy được dịch vụ vị trí nền:', error?.message || error);
-        Alert.alert('Chia sẻ vị trí nền không khả dụng', 'MobileChat sẽ cập nhật khi đang mở. Hãy kiểm tra quyền vị trí rồi thử lại.');
+        Alert.alert('Chia sẻ vị trí nền không khả dụng', 'SOF CHAT sẽ cập nhật khi đang mở. Hãy kiểm tra quyền vị trí rồi thử lại.');
       }
     };
     void startService();
@@ -580,11 +582,29 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     });
   };
 
+  const persistPickedFiles = async (files: Array<{uri: string; name: string; type: string}>) => {
+    const accountId = String(auth?.user?.username || '');
+    const saved = await Promise.all(files.map(async file => {
+      try {
+        return {...file, uri: await keepPickedAttachmentLocal(accountId, file.uri, file.name)};
+      } catch (error) {
+        console.warn('Không lưu được tệp vừa chọn:', error);
+        return null;
+      }
+    }));
+    const readyFiles = saved.filter((file): file is {uri: string; name: string; type: string} => Boolean(file));
+    if (readyFiles.length) setSelectedFiles(prev => [...prev, ...readyFiles]);
+    if (readyFiles.length < files.length) {
+      Alert.alert('Không lưu được tệp', 'Ứng dụng không thể lưu một số tệp đã chọn. Vui lòng chọn lại rồi gửi.');
+    }
+  };
+
   const pickImages = () => {
     launchImageLibrary({
       mediaType: 'photo',
       selectionLimit: 20,
-    }, (response) => {
+      assetRepresentationMode: 'compatible',
+    }, response => {
       if (!response.didCancel && !response.errorCode && Array.isArray(response.assets)) {
         const files = response.assets
           .filter(a => a && a.uri)
@@ -593,7 +613,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
             name: a.fileName != null ? String(a.fileName) : 'image.jpg',
             type: a.type ?? 'image/jpeg',
           }));
-        setSelectedFiles(prev => [...prev, ...files]);
+        void persistPickedFiles(files);
       }
       setImageModalVisible(false);
     });
@@ -619,7 +639,8 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     launchCamera({
       mediaType: 'mixed',
       videoQuality: 'high',
-    }, (response) => {
+      assetRepresentationMode: 'compatible',
+    }, response => {
       if (!response.didCancel && !response.errorCode && Array.isArray(response.assets)) {
         const files = response.assets
           .filter(a => a && a.uri)
@@ -632,7 +653,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
               ? a.type
               : (a.fileName && a.fileName.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg'),
           }));
-        setSelectedFiles(prev => [...prev, ...files]);
+        void persistPickedFiles(files);
       }
       setImageModalVisible(false);
     });
@@ -649,7 +670,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         name: f.name ?? 'file',
         type: f.type ?? 'application/octet-stream'
       }));
-      setSelectedFiles(prev => [...prev, ...files]);
+      await persistPickedFiles(files);
     } catch (err: any) {
       if (!(isDocumentPickerError(err) && err.code === documentPickerErrorCodes.OPERATION_CANCELED)) {
         console.warn('Lỗi chọn file:', err);
@@ -1035,16 +1056,12 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   );
 
   useLayoutEffect(() => {
-    navigation.getParent()?.setOptions({ tabBarStyle: { display: 'none' } });
-
     // Cleanup khi rời khỏi màn hình
     return () => {
-      navigation.getParent()?.setOptions({ tabBarStyle: undefined });
-
       // Đảm bảo unread count được reset khi rời khỏi màn hình
       resetUnreadCount(chatId);
     };
-  }, [navigation, chatId, resetUnreadCount]);
+  }, [chatId, resetUnreadCount]);
 
   useEffect(() => {
     if (auth?.user?.username && messages.length) {
@@ -1233,7 +1250,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         const blocked = Object.values(permissions).some(value => value === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN);
         Alert.alert(
           'Chưa có quyền vị trí',
-          'Cho phép MobileChat truy cập vị trí khi bạn chọn chia sẻ để gửi vị trí hiện tại.',
+          'Cho phép SOF CHAT truy cập vị trí khi bạn chọn chia sẻ để gửi vị trí hiện tại.',
           blocked ? [{text: 'Để sau', style: 'cancel'}, {text: 'Mở cài đặt', onPress: () => { void Linking.openSettings(); }}] : [{text: 'Đóng'}],
         );
         return;
@@ -1303,7 +1320,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       const blocked = Object.values(permissions).some(value => value === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN);
       Alert.alert(
         'Chưa có quyền vị trí',
-        'Cho phép MobileChat truy cập vị trí để cập nhật vị trí trực tiếp trong cuộc trò chuyện.',
+        'Cho phép SOF CHAT truy cập vị trí để cập nhật vị trí trực tiếp trong cuộc trò chuyện.',
         blocked ? [{text: 'Để sau', style: 'cancel'}, {text: 'Mở cài đặt', onPress: () => { void Linking.openSettings(); }}] : [{text: 'Đóng'}],
       );
       return;
@@ -1628,7 +1645,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
         {
           title: 'Cho phép ghi âm',
-          message: 'MobileChat cần quyền microphone để ghi tin nhắn thoại.',
+          message: 'SOF CHAT cần quyền microphone để ghi tin nhắn thoại.',
           buttonNegative: 'Từ chối',
           buttonPositive: 'Cho phép',
         },
@@ -1817,6 +1834,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
 
           const containerStyle = [
             styles.messageContainer,
+            isTabletLayout && {maxWidth: 680},
             msg.isMine ? styles.messageMine : styles.messageOther
           ];
 

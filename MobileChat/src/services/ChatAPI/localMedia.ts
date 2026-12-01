@@ -75,7 +75,12 @@ function aliasKey(accountId: string, remoteUrl: string) {
 }
 
 function localPath(localUri: string) {
-  return localUri.startsWith('file://') ? localUri.slice('file://'.length) : localUri;
+  const path = localUri.startsWith('file://') ? localUri.slice('file://'.length) : localUri;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }
 
 export function getLocalMediaUri(accountId: string, remoteUrl?: string) {
@@ -93,19 +98,42 @@ export async function keepPickedAttachmentLocal(
   uri: string,
   fileName: string,
 ) {
-  if (!accountId || !uri || /^(file:|content:)/i.test(uri) === false) return uri;
-  if (uri.startsWith(`file://${localDirectory}/`)) return uri;
+  if (!uri || /^(https?:|data:)/i.test(uri)) return uri;
 
-  const uniqueName = `${hash(`${accountId}:${Date.now()}:${Math.random()}`)}-${safeFileName(fileName)}`;
-  try {
-    const [copy] = await keepLocalCopy({
-      files: [{uri, fileName: uniqueName}],
-      destination: 'documentDirectory',
-    });
-    return copy?.status === 'success' ? copy.localUri : uri;
-  } catch {
-    return uri;
+  const owner = accountId || 'anonymous';
+  const uniqueName = `${hash(`${owner}:${Date.now()}:${Math.random()}`)}-${safeFileName(fileName)}`;
+  const accountDirectory = `${localDirectory}/${hash(owner)}/outgoing`;
+  await RNFS.mkdir(accountDirectory);
+
+  if (/^file:/i.test(uri) || uri.startsWith('/')) {
+    const sourcePath = localPath(uri);
+    if (sourcePath.startsWith(`${RNFS.DocumentDirectoryPath}/`)
+      && await RNFS.exists(sourcePath)) {
+      return `file://${sourcePath}`;
+    }
+    if (!await RNFS.exists(sourcePath)) {
+      throw new Error(`Tệp đính kèm không còn tồn tại: ${fileName}`);
+    }
+
+    const destination = `${accountDirectory}/${uniqueName}`;
+    await RNFS.copyFile(sourcePath, destination);
+    if (!await RNFS.exists(destination)) {
+      throw new Error(`Không lưu được tệp đính kèm: ${fileName}`);
+    }
+    return `file://${destination}`;
   }
+
+  const [copy] = await keepLocalCopy({
+    files: [{uri, fileName: uniqueName}],
+    destination: 'documentDirectory',
+  });
+  if (copy?.status !== 'success') {
+    throw new Error(copy?.status === 'error' ? copy.copyError : `Không lưu được tệp đính kèm: ${fileName}`);
+  }
+  if (!await RNFS.exists(localPath(copy.localUri))) {
+    throw new Error(`Tệp đính kèm đã chọn không còn truy cập được: ${fileName}`);
+  }
+  return copy.localUri;
 }
 
 async function cacheRemoteAttachment(

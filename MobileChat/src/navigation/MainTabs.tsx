@@ -8,6 +8,7 @@ import {CallProvider} from '../calls/CallProvider';
 import DirectoryScreen from '../screens/Directory/DirectoryScreen';
 import CallsScreen from '../screens/Calls/CallsScreen';
 import {getFocusedRouteNameFromRoute} from '@react-navigation/native';
+import {StyleSheet, useWindowDimensions} from 'react-native';
 
 type MainTabsProps = {
   onLogout: () => void;
@@ -16,8 +17,28 @@ type MainTabsProps = {
 const Tab = createBottomTabNavigator<MainTabsParamList>();
 
 export default function MainTabs({ onLogout }: MainTabsProps) {
+  const {width} = useWindowDimensions();
+  const isTabletLayout = width >= 900;
+  const tabBarStyle = isTabletLayout
+    ? {
+        width: 96,
+        backgroundColor: '#fff',
+        borderRightColor: '#edf0f3',
+        borderRightWidth: StyleSheet.hairlineWidth,
+      }
+    : {backgroundColor: '#fff', borderTopColor: '#edf0f3'};
+
   return (
-    <CallProvider><Tab.Navigator screenOptions={{tabBarActiveTintColor: '#1683ed', tabBarInactiveTintColor: '#8a939d', tabBarLabelStyle: {fontSize: 11}, tabBarStyle: {backgroundColor: '#fff', borderTopColor: '#edf0f3'}}}>
+    <CallProvider><Tab.Navigator screenOptions={{
+      tabBarActiveTintColor: '#1683ed',
+      tabBarInactiveTintColor: '#8a939d',
+      tabBarLabelStyle: {fontSize: 11},
+      tabBarPosition: isTabletLayout ? 'left' : 'bottom',
+      tabBarVariant: isTabletLayout ? 'material' : 'uikit',
+      tabBarLabelPosition: 'below-icon',
+      tabBarItemStyle: isTabletLayout ? {height: 72} : undefined,
+      tabBarStyle,
+    }}>
       <Tab.Screen
         name="ChatList"
         component={ChatStack}
@@ -27,7 +48,11 @@ export default function MainTabs({ onLogout }: MainTabsProps) {
             <Icon name="comments" color={color} size={size} />
           ),
           headerShown: false,
-          tabBarStyle: getFocusedRouteNameFromRoute(route) && getFocusedRouteNameFromRoute(route) !== 'ChatList' ? {display: 'none'} : {backgroundColor: '#fff', borderTopColor: '#edf0f3'},
+          tabBarStyle: isTabletLayout
+            ? tabBarStyle
+            : getFocusedRouteNameFromRoute(route) && getFocusedRouteNameFromRoute(route) !== 'ChatList'
+              ? {display: 'none'}
+              : tabBarStyle,
         })}
       />
       <Tab.Screen

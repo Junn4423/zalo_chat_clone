@@ -17,7 +17,7 @@ export default function GroupInviteModal({visible, groupName, link, onClose}: Pr
   const cellSize = modules.length ? 240 / (modules.length + 8) : 0;
 
   const shareLink = async () => {
-    try { await Share.share({message: `Tham gia nhóm ${groupName} trên MobileChat: ${link}`}); }
+    try { await Share.share({message: `Tham gia nhóm ${groupName} trên SOF CHAT: ${link}`}); }
     catch { Alert.alert('Không chia sẻ được liên kết', 'Vui lòng thử lại.'); }
   };
 

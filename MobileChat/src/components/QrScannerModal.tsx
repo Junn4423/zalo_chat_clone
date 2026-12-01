@@ -75,13 +75,13 @@ export default function QrScannerModal({visible, onClose, onScan}: Props) {
             <View style={styles.permissionState}>
               <Icon name="camera" size={38} color="#fff" />
               <Text style={styles.permissionTitle}>Cần quyền camera</Text>
-              <Text style={styles.helperText}>Cho phép MobileChat dùng camera để quét mã QR kết bạn hoặc vào nhóm.</Text>
+              <Text style={styles.helperText}>Cho phép SOF CHAT dùng camera để quét mã QR kết bạn hoặc vào nhóm.</Text>
               <TouchableOpacity style={styles.settingsButton} onPress={requestSettings}><Text style={styles.settingsText}>Mở cài đặt</Text></TouchableOpacity>
             </View>
           )}
         </View>
         <Text style={styles.caption}>Đưa mã QR vào khung quét</Text>
-        <Text style={styles.subcaption}>Quét mã kết bạn hoặc mã mời vào nhóm MobileChat</Text>
+        <Text style={styles.subcaption}>Quét mã kết bạn hoặc mã mời vào nhóm SOF CHAT</Text>
       </View>
     </Modal>
   );

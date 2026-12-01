@@ -26,7 +26,7 @@ export default function FriendInviteModal({visible, username, onClose}: Props) {
 
   const shareInvite = async () => {
     try {
-      await Share.share({message: `Kết bạn với ${username} trên MobileChat: ${inviteLink}`});
+      await Share.share({message: `Kết bạn với ${username} trên SOF CHAT: ${inviteLink}`});
     } catch {
       Alert.alert('Không thể chia sẻ liên kết', 'Vui lòng thử lại.');
     }

@@ -91,7 +91,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     setQrScannerVisible(false);
     const invite = parseInviteLink(value);
     if (!invite) {
-      Alert.alert('Mã QR không hợp lệ', 'Hãy quét mã kết bạn hoặc mã mời nhóm MobileChat.');
+      Alert.alert('Mã QR không hợp lệ', 'Hãy quét mã kết bạn hoặc mã mời nhóm SOF CHAT.');
       return;
     }
     if (invite.type === 'friend') {

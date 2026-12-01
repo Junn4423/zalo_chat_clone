@@ -1304,7 +1304,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
 
   // Component tab
   const renderTabs = () => (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabContainer}>
+    <ScrollView horizontal style={{flexGrow: 0, flexShrink: 0}} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabContainer}>
       <TouchableOpacity
         style={[styles.tab, activeTab === 'all' && styles.activeTab]}
         onPress={() => setActiveTab('all')}

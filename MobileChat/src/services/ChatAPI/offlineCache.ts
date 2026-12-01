@@ -47,6 +47,17 @@ export function loadRoomMessages(username: string, roomId: string): any[] {
   }
 }
 
+export function loadCachedRoomIds(username: string): string[] {
+  if (!username) return [];
+  try {
+    const raw = cache.getString(roomIndexKey(username));
+    const roomIds = raw ? JSON.parse(raw) : [];
+    return Array.isArray(roomIds) ? roomIds.map(String).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function saveRoomMessages(username: string, roomId: string, incoming: any[]) {
   try {
     const cachedRaw = cache.getString(roomMessagesKey(username, roomId));

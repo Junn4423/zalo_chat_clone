@@ -39,8 +39,9 @@ const messageSchema = new mongoose.Schema({
     fileType: String,
     fileSize: Number,
     fileUrl: String,
+    transferId: String,
     duration: Number,
-    images: [{fileName: String, fileType: String, fileSize: Number, fileUrl: String}],
+    images: [{fileName: String, fileType: String, fileSize: Number, fileUrl: String, transferId: String}],
   },
   location: {
     latitude: {type: Number, min: -90, max: 90},

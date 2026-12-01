@@ -9,6 +9,8 @@ const MAX_CACHED_FILE_BYTES = 100 * 1024 * 1024;
 const retryAfterMs = 60_000;
 const pendingDownloads = new Map<string, Promise<string | null>>();
 const failedAt = new Map<string, number>();
+const incomingTransfers = new Map<string, {path: string; nextIndex: number; accountId: string; fileUrl: string; expectedSize: number}>();
+export const LOCAL_FILE_CHUNK_BYTES = 256 * 1024;
 
 export type AttachmentMeta = {
   fileName?: string;
@@ -143,6 +145,11 @@ async function cacheRemoteAttachment(
 ): Promise<AttachmentMeta> {
   const remoteUrl = String(attachment.fileUrl || '');
   if (!remoteUrl || attachment.localUri || /^(file:|content:|data:)/i.test(remoteUrl)) return attachment;
+  if (remoteUrl.startsWith('mobilechat-file://')) {
+    const existing = index.getString(aliasKey(accountId, remoteUrl));
+    if (existing && await RNFS.exists(localPath(existing))) return {...attachment, localUri: existing};
+    return attachment;
+  }
   const fileSize = Number(attachment.fileSize || 0);
   if (fileSize > MAX_CACHED_FILE_BYTES) return attachment;
 
@@ -219,5 +226,85 @@ export function hasUncachedMedia(message: MediaMessage) {
 
 export function getServerMediaUrl(value: string) {
   return downloadUrl(value);
+}
+
+export function createLocalFileTransferUrl(transferId: string) {
+  return `mobilechat-file://${transferId}`;
+}
+
+export function getLocalFileTransferId(fileUrl?: string) {
+  const value = String(fileUrl || '');
+  return value.startsWith('mobilechat-file://') ? value.slice('mobilechat-file://'.length) : '';
+}
+
+export async function getLocalMediaFileInfo(accountId: string, fileUrl: string) {
+  const localUri = getLocalMediaUri(accountId, fileUrl);
+  if (!localUri) return null;
+  const filePath = localPath(localUri);
+  if (!await RNFS.exists(filePath)) return null;
+  const stat = await RNFS.stat(filePath);
+  return {localUri, filePath, size: Number(stat.size || 0)};
+}
+
+export async function readLocalMediaChunk(accountId: string, fileUrl: string, position: number, length: number) {
+  const info = await getLocalMediaFileInfo(accountId, fileUrl);
+  if (!info) throw new Error('Không tìm thấy file gốc trên thiết bị gửi.');
+  if (!Number.isInteger(position) || position < 0 || position > info.size) throw new Error('Vị trí đọc file không hợp lệ.');
+  const chunkLength = Math.max(0, Math.min(length, info.size - position));
+  const chunk = chunkLength ? await RNFS.read(info.filePath, chunkLength, position, 'base64') : '';
+  return {chunk, size: info.size};
+}
+
+export async function writeIncomingMediaChunk(accountId: string, payload: {
+  transferId: string;
+  fileUrl: string;
+  fileName?: string;
+  fileSize?: number;
+  index: number;
+  chunk: string;
+  isLast?: boolean;
+}) {
+  const transferId = String(payload.transferId || '');
+  const fileUrl = String(payload.fileUrl || '');
+  const key = `${accountId}:${transferId}`;
+  if (!accountId || !transferId || getLocalFileTransferId(fileUrl) !== transferId
+    || !Number.isInteger(payload.index) || payload.index < 0
+    || typeof payload.chunk !== 'string' || payload.chunk.length > 360_000) {
+    throw new Error('Dữ liệu file nhận không hợp lệ.');
+  }
+
+  const existingLocalUri = getLocalMediaUri(accountId, fileUrl);
+  if (existingLocalUri && await RNFS.exists(localPath(existingLocalUri))) {
+    return {complete: true, localUri: existingLocalUri};
+  }
+
+  const directory = `${localDirectory}/${hash(accountId)}/incoming`;
+  await RNFS.mkdir(directory);
+  let transfer = incomingTransfers.get(key);
+  if (!transfer || payload.index === 0) {
+    const suffix = safeFileName(payload.fileName).match(/\.[A-Za-z0-9]{1,10}$/)?.[0] || '.bin';
+    const destination = `${directory}/${hash(`${accountId}:${transferId}`)}${suffix}`;
+    await RNFS.unlink(destination).catch(() => undefined);
+    transfer = {path: destination, nextIndex: 0, accountId, fileUrl, expectedSize: Number(payload.fileSize || 0)};
+    incomingTransfers.set(key, transfer);
+  }
+
+  if (payload.index < transfer.nextIndex) return {complete: false, duplicate: true};
+  if (payload.index !== transfer.nextIndex) throw new Error('Các phần của file chưa đến đúng thứ tự.');
+  if (payload.index === 0) await RNFS.writeFile(transfer.path, payload.chunk, 'base64');
+  else await RNFS.appendFile(transfer.path, payload.chunk, 'base64');
+  transfer.nextIndex += 1;
+
+  if (!payload.isLast) return {complete: false};
+  const stat = await RNFS.stat(transfer.path);
+  const actualSize = Number(stat.size || 0);
+  if (transfer.expectedSize > 0 && actualSize !== transfer.expectedSize) {
+    incomingTransfers.delete(key);
+    throw new Error('Kích thước file nhận không khớp.');
+  }
+  const localUri = `file://${transfer.path}`;
+  rememberLocalMedia(accountId, fileUrl, localUri);
+  incomingTransfers.delete(key);
+  return {complete: true, localUri};
 }
 

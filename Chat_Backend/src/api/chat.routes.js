@@ -1,23 +1,9 @@
 import express from 'express';
 import {updateLiveLocation, stopLiveLocation} from '../controllers/chat.controller.js';
 import { getLatestMessage, getMessages, searchMessages, getMessageContext, getSharedItems, sendMessages, uploadFile, markAsRead, markAllAsRead, getUnreadCount, editMessage, deleteMessage, toggleMessageReaction, forwardMessage, getGroupPins, pinGroupMessage, unpinGroupMessage, getGroupPoll, voteGroupPoll, addGroupPollOption, closeGroupPoll } from '../controllers/chat.controller.js';
-import multer from "multer";
-import path from "path";
-import { randomUUID } from 'crypto';
-import { fileURLToPath } from 'url';
 import { protect } from '../../middleware/auth.middleware.js';
 import {requireHiddenRoomAccess} from '../../services/hiddenChatAccess.js';
 
-// 📌 Multer setup
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, process.env.CHAT_UPLOAD_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../Uploads')),
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).replace(/[^.a-zA-Z0-9]/g, '').slice(0, 16);
-    const fileName = randomUUID() + ext;
-    cb(null, fileName);
-  }
-});
-const upload = multer({ storage });
 const router = express.Router();
 
 router.get('/get', protect, requireHiddenRoomAccess, getMessages);
@@ -26,7 +12,7 @@ router.get('/search', protect, requireHiddenRoomAccess, searchMessages);
 router.get('/context', protect, requireHiddenRoomAccess, getMessageContext);
 router.get('/shared', protect, requireHiddenRoomAccess, getSharedItems);
 router.post('/send', protect, requireHiddenRoomAccess, sendMessages);
-router.post('/upload', protect, requireHiddenRoomAccess, upload.array('file', 5), uploadFile);
+router.post('/upload', protect, requireHiddenRoomAccess, uploadFile);
 router.put('/message/:messageId', protect, requireHiddenRoomAccess, editMessage);
 router.delete('/message/:messageId', protect, requireHiddenRoomAccess, deleteMessage);
 router.post('/message/:messageId/reactions', protect, requireHiddenRoomAccess, toggleMessageReaction);

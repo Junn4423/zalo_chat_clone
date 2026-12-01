@@ -1,8 +1,7 @@
-import { saveMessageForDelivery, createReplyPreview, getMessagesService, uploadFileService, markMessageAsRead, markAllMessagesAsRead, getUnreadMessagesCount, editMessageService, deleteMessageService, toggleMessageReactionService, forwardMessageService } from '../../services/chat.service.js';
+import { saveMessageForDelivery, createReplyPreview, getMessagesService, markMessageAsRead, markAllMessagesAsRead, getUnreadMessagesCount, editMessageService, deleteMessageService, toggleMessageReactionService, forwardMessageService } from '../../services/chat.service.js';
 import Room from '../../models/Room.js';
 import User from '../../models/User.js';
 import mongoose from 'mongoose';
-import fs from 'fs/promises';
 import Message from '../../models/Message.js';
 import {serializeGroupPoll, serializeGroupPollDetails, recalculatePollCounts, GROUP_POLL_LIMITS} from '../../services/groupPoll.service.js';
 import {randomUUID} from 'crypto';
@@ -178,20 +177,9 @@ export const sendMessages = async (req, res) => {
     const replyToPreview = parseReplyToPreview(req.body?.replyToPreview);
     let messageData = { roomId, userId, content, type: 'text', replyTo: await createReplyPreview(roomId, replyToId, replyToPreview) };
     if (req.file) {
-      messageData = {
-        ...messageData,
-        type: req.file.mimetype.startsWith('image') ? 'image' :
-          req.file.mimetype.startsWith('video') ? 'video' :
-            req.file.mimetype.startsWith('audio') ? 'audio' : 'file',
-        content: content || '', // content có thể rỗng cho file
-        fileMeta: {
-          fileName: req.file.originalname,
-          fileType: req.file.mimetype,
-          fileSize: req.file.size,
-          fileUrl: `/uploads/${req.file.filename}`,
-        },
-      };
-    } else if (!content) {
+      return res.status(410).json({error: 'Chat attachments must use the local transfer channel.'});
+    }
+    if (!content) {
       return res.status(400).json({ error: 'content là bắt buộc cho tin nhắn văn bản' });
     }
 
@@ -199,7 +187,6 @@ export const sendMessages = async (req, res) => {
       io: req.app.get('io'),
       room,
       messageData,
-      keepForAllRecipients: Boolean(messageData.fileMeta?.fileUrl),
     });
     res.status(201).json(message);
   } catch (error) {
@@ -207,52 +194,9 @@ export const sendMessages = async (req, res) => {
   }
 };
 
-// Client gửi file qua API (REST)
-export const uploadFile = async (req, res) => {
-  const uploadedFiles = req.files || (req.file ? [req.file] : []);
-  try {
-    const io = req.app.get('io');
-  const { roomId, replyToId } = req.body;
-    const replyToPreview = parseReplyToPreview(req.body?.replyToPreview);
-    const userId = req.userId;
-
-    if (!uploadedFiles.length) return res.status(400).json({ error: 'Chưa có file' });
-    const groupedPhotos = uploadedFiles.length > 1;
-    if (groupedPhotos && uploadedFiles.some(file => !file.mimetype.startsWith('image/'))) {
-      await Promise.all(uploadedFiles.map(file => fs.unlink(file.path).catch(() => {})));
-      return res.status(400).json({error: 'Tin nhắn ảnh nhóm chỉ hỗ trợ ảnh'});
-    }
-    if (!mongoose.Types.ObjectId.isValid(roomId)) {
-      await Promise.all(uploadedFiles.map(file => fs.unlink(file.path).catch(() => {})));
-      return res.status(400).json({ error: 'Phòng chat không hợp lệ' });
-    }
-    const room = await Room.findById(roomId).lean();
-    if (!room || !room.participants.includes(userId)) {
-      await Promise.all(uploadedFiles.map(file => fs.unlink(file.path).catch(() => {})));
-      return res.status(403).json({ error: 'Bạn không có quyền gửi vào phòng này' });
-    }
-
-    const makeMeta = file => {
-      const meta = {fileName: file.originalname, fileUrl: `/Uploads/${file.filename}`, fileType: file.mimetype, fileSize: file.size};
-      const duration = Number(req.body?.fileDuration);
-      if (file.mimetype.startsWith('audio/') && Number.isFinite(duration) && duration > 0 && duration <= 3600) meta.duration = duration;
-      return meta;
-    };
-    let result;
-    if (groupedPhotos) {
-      const images = uploadedFiles.map(makeMeta);
-      result = await uploadFileService(userId, roomId, {...images[0], images}, io, replyToId, replyToPreview);
-    } else {
-      result = await uploadFileService(userId, roomId, makeMeta(uploadedFiles[0]), io, replyToId, replyToPreview);
-    }
-
-    return res.json({ success: true, result });
-  } catch (err) {
-    await Promise.all(uploadedFiles.map(file => fs.unlink(file.path).catch(() => {})));
-    console.error(err);
-    res.status(500).json({ error: err.message });
-  }
-};
+// Legacy upload URL remains mounted to return a clear migration response.
+export const uploadFile = async (_req, res) =>
+  res.status(410).json({success: false, error: 'Chat file upload is disabled; send the local attachment through Socket.IO.'});
 
 // Đánh dấu tin nhắn đã đọc
 export const editMessage = async (req, res) => {

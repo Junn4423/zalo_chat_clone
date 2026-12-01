@@ -7,6 +7,7 @@ import { handleCallEvents } from "./handlers/callWebRTC.socket.js";
 import { handleMediasoupEvents } from "./handlers/mediasoup.socket.js";
 import 'dotenv/config';
 import { handleOnlineEvents } from "./handlers/online.socket.js";
+import {handleFileTransferEvents} from "./handlers/fileTransfer.socket.js";
 
 let ioInstance = null; // biến global
 
@@ -28,6 +29,7 @@ export const initSocket = (server) => {
     handleConnection(socket, io);
     handleRoomEvents(socket, io);
     handleMessageEvents(socket, io);
+    handleFileTransferEvents(socket, io);
     handleCallEvents(socket, io);
     handleMediasoupEvents(socket, io); handleOnlineEvents(socket, io);
   });

@@ -5,13 +5,45 @@ import Message from "../../models/Message.js";
 import {normalizeLocationPayload} from "../../services/liveLocation.service.js";
 import {assertHiddenChatRoomAccess} from "../../services/hiddenChatAccess.js";
 import {deliverPendingMessages, acknowledgeMessageDelivery} from "../../services/relayDelivery.service.js";
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const MAX_LOCAL_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 
+function sanitizeLocalAttachmentMeta(input) {
+  if (!input || typeof input !== 'object' || input.fileData) {
+    throw Object.assign(new Error('File phải được gửi từ bộ nhớ cục bộ của thiết bị.'), {status: 410});
+  }
+  const sanitizeOne = item => {
+    const transferId = String(item?.transferId || '');
+    const fileUrl = String(item?.fileUrl || '');
+    const fileSize = Number(item?.fileSize || 0);
+    if (!transferId || transferId.length > 100 || fileUrl !== `mobilechat-file://${transferId}`
+      || !Number.isFinite(fileSize) || fileSize < 0 || fileSize > MAX_LOCAL_ATTACHMENT_BYTES) {
+      throw Object.assign(new Error('Thiếu thông tin chuyển file cục bộ hợp lệ.'), {status: 400});
+    }
+    return {
+      fileName: String(item.fileName || 'attachment').slice(0, 255),
+      fileType: String(item.fileType || 'application/octet-stream').slice(0, 160),
+      fileSize,
+      fileUrl,
+      transferId,
+      ...(Number.isFinite(Number(item.duration)) && Number(item.duration) > 0 ? {duration: Number(item.duration)} : {}),
+    };
+  };
+
+  const images = Array.isArray(input.images) ? input.images : [];
+  if (images.length > 5) throw Object.assign(new Error('Mỗi lần chỉ gửi tối đa 5 ảnh.'), {status: 400});
+  const cleanImages = images.map(sanitizeOne);
+  if (cleanImages.length) {
+    return {
+      fileName: String(input.fileName || `${cleanImages.length} ảnh`).slice(0, 255),
+      fileType: String(input.fileType || 'image/group').slice(0, 160),
+      fileSize: cleanImages.reduce((sum, image) => sum + image.fileSize, 0),
+      fileUrl: `mobilechat-file://album-${cleanImages[0].transferId}`,
+      images: cleanImages,
+    };
+  }
+  return sanitizeOne(input);
+}
 // Gửi tin nhắn đến phòng
 async function handleSendMessageTo(socket, io, { roomId, message, type = "text", fileMeta, location, poll, replyToId, replyToPreview, clientMessageId, hiddenChatAccessToken }, callback) {
   try {
@@ -63,33 +95,11 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
     if (type === 'location') {
       messageData.location = normalizeLocationPayload(location);
     }
+    if (fileMeta) messageData.fileMeta = sanitizeLocalAttachmentMeta(fileMeta);
 
     await runWithContext(context, async () => {
-      // Xử lý file nếu có
-      if (fileMeta && fileMeta.fileData) {
-        const uploadDir = path.resolve(process.env.CHAT_UPLOAD_DIR || path.join(__dirname, "../../Uploads"));
-        if (!fs.existsSync(uploadDir)) {
-          fs.mkdirSync(uploadDir, { recursive: true });
-        }
-
-        const fileExtension = path.extname(fileMeta.fileName) || `.${fileMeta.fileType.split("/")[1] || "bin"}`;
-        const fileName = `${Date.now()}_${fileMeta.fileName}`;
-        const filePath = path.join(uploadDir, fileName);
-
-        fs.writeFileSync(filePath, Buffer.from(fileMeta.fileData));
-
-        messageData = {
-          ...messageData,
-          type: fileMeta.fileType.startsWith("image") ? "image" :
-            fileMeta.fileType.startsWith("video") ? "video" :
-              fileMeta.fileType.startsWith("audio") ? "audio" : "file",
-          fileMeta: {
-            fileName: fileMeta.fileName,
-            fileType: fileMeta.fileType,
-            fileSize: fileMeta.fileSize,
-            fileUrl: `/Uploads/${fileName}`
-          }
-        };
+      if (fileMeta?.fileData) {
+        throw Object.assign(new Error('Chat attachments must use the local transfer channel.'), {status: 410});
       } else if (!message && type === "text") {
         throw new Error("Nội dung tin nhắn văn bản không được để trống");
       }
@@ -98,9 +108,6 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
         io,
         room,
         messageData,
-        // Uploaded media is a temporary relay. Keep it until every recipient
-        // confirms that its local copy is safe.
-        keepForAllRecipients: Boolean(messageData.fileMeta?.fileUrl),
       });
       if (savedMessage.deduplicated) socket.emit("receiveMessage", payload);
 

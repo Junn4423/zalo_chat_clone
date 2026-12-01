@@ -22,16 +22,15 @@ router.use('/media', mediaRoutes);
 router.use('/friends', friendsRoutes);
 router.use('/calls', callsRoutes);
 router.get('/meta/storage', (req, res) => {
-  const retentionDays = Number.parseInt(process.env.CHAT_RELAY_RETENTION_DAYS || '90', 10);
   const apiBase = String(process.env.CHAT_PUBLIC_API_BASE_URL || 'https://login.sof.com.vn/mobilechat-api').replace(/\/+$/, '');
   res.json({
     serviceUrl: apiBase,
     storageInfoUrl: `${apiBase}/api/meta/storage`,
     storage: {
       mode: 'device-first',
-      messageDatabase: 'private server relay',
-      attachmentDatabase: 'device private storage with temporary server relay',
-      relayRetentionDays: Number.isFinite(retentionDays) ? retentionDays : 90,
+      messageDatabase: 'offline delivery queue only; deleted after recipient acknowledgment',
+      attachmentDatabase: 'device private storage; file bytes are not persisted on the server',
+      relayRetentionDays: null,
       databaseConsolePublic: false,
     },
   });

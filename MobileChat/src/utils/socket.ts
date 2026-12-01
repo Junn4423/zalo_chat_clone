@@ -1,58 +1,51 @@
-import client from '../services/client';
 import {registerSocketSessionInvalidator} from '../services/sessionLifecycle';
 import constants from '../contents/Api_URL';
 import {useAuthStore} from '../auth/store/login.store';
-import {cacheMessageMedia, hasUncachedMedia, keepPickedAttachmentLocal, rememberLocalMedia, type MediaMessage} from '../services/ChatAPI/localMedia';
-import {addLocalUnreadMessage, loadRoomMessages, saveRoomMessages} from '../services/ChatAPI/offlineCache';
+import {cacheMessageMedia, createLocalFileTransferUrl, getLocalFileTransferId, getLocalMediaFileInfo, hasUncachedMedia, keepPickedAttachmentLocal, LOCAL_FILE_CHUNK_BYTES, readLocalMediaChunk, rememberLocalMedia, writeIncomingMediaChunk, type MediaMessage} from '../services/ChatAPI/localMedia';
+import {addLocalUnreadMessage, loadCachedRoomIds, loadRoomMessages, saveRoomMessages} from '../services/ChatAPI/offlineCache';
 import {useUnreadStore} from '../store/unreadStore';
 
-function uploadedAttachmentMetas(value: any): Array<{fileUrl?: string}> {
-  const meta = value?.fileMeta || value?.result?.fileMeta || value;
-  if (Array.isArray(meta?.images)) return meta.images;
-  return meta?.fileUrl ? [meta] : [];
-}
-
-// Hàm upload file lên server, trả về url
-export async function uploadFiles(files: Array<{ uri: string, name: string, type: string, duration?: number }>, roomId: string, replyToId?: string, replyToPreview?: OutboxMessage['replyToPreview']): Promise<any | null> {
+export async function uploadFiles(files: Array<{ uri: string, name: string, type: string, duration?: number; size?: number }>, roomId: string, replyToId?: string, replyToPreview?: OutboxMessage['replyToPreview']): Promise<any | null> {
   try {
     const auth = useAuthStore.getState().auth;
     const accountId = String(auth?.user?.username || '');
-    const localFiles = await Promise.all(files.map(async file => ({
-      ...file,
-      uri: await keepPickedAttachmentLocal(accountId, file.uri, file.name),
-    })));
-    const formData = new FormData();
-    localFiles.forEach(file => formData.append('file', {uri: file.uri, name: file.name, type: file.type} as any));
-    formData.append('roomId', roomId);
-    const audioDuration = files.length === 1 ? Number(files[0].duration) : 0;
-    if (localFiles[0]?.type.startsWith('audio/') && Number.isFinite(audioDuration) && audioDuration > 0) {
-      formData.append('fileDuration', String(audioDuration));
-    }
-    if (replyToId) formData.append('replyToId', replyToId);
-    if (replyToPreview) formData.append('replyToPreview', JSON.stringify(replyToPreview));
+    if (!accountId || !files.length || files.length > 5) return null;
+    const localMetas = await Promise.all(files.map(async file => {
+      const localUri = await keepPickedAttachmentLocal(accountId, file.uri, file.name);
+      const transferId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      const fileUrl = createLocalFileTransferUrl(transferId);
+      rememberLocalMedia(accountId, fileUrl, localUri);
+      const info = await getLocalMediaFileInfo(accountId, fileUrl);
+      if (!info) throw new Error(`Không đọc được file cục bộ: ${file.name}`);
+      return {
+        fileName: file.name,
+        fileType: file.type || 'application/octet-stream',
+        fileSize: info.size,
+        fileUrl,
+        transferId,
+        ...(file.type?.startsWith('audio/') && Number(file.duration) > 0 ? {duration: Number(file.duration)} : {}),
+      };
+    }));
 
-    const response = await client.post(constants.API_URLS.UPLOAD, formData, {
-      timeout: 90000,
-      params: {roomId},
-      // Axios defaults POST bodies to application/x-www-form-urlencoded. React
-      // Native's OkHttp multipart bridge rejects that type before it opens the
-      // request; multipart/form-data lets it generate the boundary itself.
-      headers: {'Content-Type': 'multipart/form-data'},
-    });
-
-    if (response.data?.success && response.data.result) {
-      if (accountId) {
-        uploadedAttachmentMetas(response.data.result).forEach((meta, index) => {
-          if (meta.fileUrl && localFiles[index]?.uri) {
-            rememberLocalMedia(accountId, meta.fileUrl, localFiles[index].uri);
-          }
-        });
-      }
-      return response.data.result;
-    }
-    return null;
+    const groupedPhotos = localMetas.length > 1;
+    const fileMeta = groupedPhotos
+      ? {
+          fileName: `${localMetas.length} ảnh`,
+          fileType: 'image/group',
+          fileSize: localMetas.reduce((sum, file) => sum + file.fileSize, 0),
+          fileUrl: `mobilechat-file://album-${localMetas[0].transferId}`,
+          images: localMetas,
+        }
+      : localMetas[0];
+    const fileType = groupedPhotos ? 'image'
+      : files[0].type.startsWith('image/') ? 'image'
+        : files[0].type.startsWith('video/') ? 'video'
+          : files[0].type.startsWith('audio/') ? 'audio' : 'file';
+    const content = groupedPhotos ? `${localMetas.length} ảnh` : localMetas[0].fileName;
+    await sendMessage(roomId, content, fileType, fileMeta, replyToId, undefined, undefined, undefined, replyToPreview);
+    return fileMeta;
   } catch (err) {
-    console.warn('Lỗi upload file:', err);
+    console.warn('Unable to prepare and send local attachment:', err);
     return null;
   }
 }
@@ -75,6 +68,102 @@ let outboxAccountId = '';
 let flushingOutbox = false;
 const outboxWaiters = new Map<string, {resolve: (value: any) => void; reject: (error: Error) => void}>();
 const receivedMessageWrites = new Map<string, Promise<void>>();
+const activeFileTransfers = new Set<string>();
+const localMediaReadyListeners = new Set<(value: {roomId: string; messageId: string}) => void>();
+
+export function onLocalMediaReady(listener: (value: {roomId: string; messageId: string}) => void) {
+  localMediaReadyListeners.add(listener);
+  return () => { localMediaReadyListeners.delete(listener); };
+}
+
+function attachmentsForMessage(message: any) {
+  const meta = message?.fileMeta;
+  if (!meta) return [];
+  return Array.isArray(meta.images) && meta.images.length ? meta.images : [meta];
+}
+
+function requestMissingLocalFiles(accountId: string, message: any) {
+  if (!socket?.connected || !accountId || !message?._id || !message?.roomId) return;
+  for (const attachment of attachmentsForMessage(message)) {
+    const transferId = String(attachment.transferId || getLocalFileTransferId(attachment.fileUrl));
+    if (!transferId || !String(attachment.fileUrl || '').startsWith('mobilechat-file://') || attachment.localUri) continue;
+    socket.timeout(8000).emit('requestFileTransfer', {
+      roomId: String(message.roomId),
+      messageId: String(message._id),
+      transferId,
+      hiddenChatAccessToken: getHiddenChatAccessToken() || undefined,
+    }, () => undefined);
+  }
+}
+
+async function saveCompletedLocalTransfer(accountId: string, payload: {roomId: string; messageId: string; fileUrl: string}, token: string) {
+  const messages = loadRoomMessages(accountId, payload.roomId);
+  const message = messages.find(item => String(item?._id || '') === String(payload.messageId));
+  if (!message) return;
+  const cached = await cacheMessageMedia(accountId, message as MediaMessage, token);
+  if (!cached.fileMeta || hasUncachedMedia(cached as MediaMessage)) return;
+  const nextMessages = messages.map(item => String(item?._id || '') === String(payload.messageId) ? cached : item);
+  saveRoomMessages(accountId, payload.roomId, nextMessages);
+  const pendingTo = Array.isArray(message.pendingDeliveryTo) ? message.pendingDeliveryTo.map(String) : [];
+  if (socket?.connected && message.relayPending && pendingTo.includes(accountId)) {
+    socket.emit('acknowledgeMessageDelivery', {
+      roomId: payload.roomId,
+      messageId: payload.messageId,
+      hiddenChatAccessToken: getHiddenChatAccessToken() || undefined,
+    });
+  }
+  localMediaReadyListeners.forEach(listener => listener({roomId: payload.roomId, messageId: payload.messageId}));
+}
+
+async function sendRequestedLocalFile(activeSocket: Socket, accountId: string, request: any) {
+  const roomId = String(request?.roomId || '');
+  const messageId = String(request?.messageId || '');
+  const recipientId = String(request?.recipientId || '');
+  const fileUrl = String(request?.fileUrl || '');
+  const transferId = String(request?.transferId || getLocalFileTransferId(fileUrl));
+  const key = `${messageId}:${recipientId}:${transferId}`;
+  if (!roomId || !messageId || !recipientId || !transferId || !fileUrl.startsWith('mobilechat-file://')
+    || activeFileTransfers.has(key)) return;
+
+  activeFileTransfers.add(key);
+  try {
+    const info = await getLocalMediaFileInfo(accountId, fileUrl);
+    if (!info) return;
+    let position = 0;
+    let index = 0;
+    let first = true;
+    while (first || position < info.size) {
+      first = false;
+      const {chunk, size} = await readLocalMediaChunk(accountId, fileUrl, position, LOCAL_FILE_CHUNK_BYTES);
+      const byteLength = Math.min(LOCAL_FILE_CHUNK_BYTES, Math.max(0, size - position));
+      const isLast = position + byteLength >= size;
+      const result = await new Promise<any>(resolve => {
+        activeSocket.timeout(30000).emit('sendFileTransferChunk', {
+          roomId,
+          messageId,
+          recipientId,
+          recipientSocketId: String(request.recipientSocketId || ''),
+          transferId,
+          index,
+          chunk,
+          isLast,
+          hiddenChatAccessToken: getHiddenChatAccessToken() || undefined,
+        }, (error: Error | null, response: any) => resolve(error ? {success: false, error: error.message} : response));
+      });
+      if (!result?.success) {
+        console.warn('Local file transfer is waiting for the recipient device.');
+        break;
+      }
+      position += byteLength;
+      index += 1;
+      if (isLast) break;
+    }
+  } catch (error: any) {
+    console.warn('Local file transfer paused:', error?.message || 'unknown error');
+  } finally {
+    activeFileTransfers.delete(key);
+  }
+}
 
 async function persistReceivedSocketMessage(accountId: string, rawMessage: any, token?: string) {
   const roomId = String(rawMessage?.roomId || '');
@@ -107,6 +196,7 @@ async function persistReceivedSocketMessage(accountId: string, rawMessage: any, 
     if (hasUncachedMedia(cached as MediaMessage)) {
       cached = await cacheMessageMedia(accountId, cached as MediaMessage, token);
       mergeIntoCache(cached);
+      requestMissingLocalFiles(accountId, cached);
     }
 
     const pendingTo = Array.isArray(rawMessage.pendingDeliveryTo) ? rawMessage.pendingDeliveryTo.map(String) : [];
@@ -227,6 +317,25 @@ export const connectSocket = (
       }
     });
 
+    createdSocket.on('fileTransferRequested', request => {
+      if (socket === createdSocket && outboxAccountId === accountId) {
+        void sendRequestedLocalFile(createdSocket, accountId, request);
+      }
+    });
+
+    createdSocket.on('fileTransferChunk', (payload, acknowledge) => {
+      void writeIncomingMediaChunk(accountId, payload)
+        .then(async result => {
+          if (result.complete) {
+            await saveCompletedLocalTransfer(accountId, payload, token);
+          }
+          if (typeof acknowledge === 'function') acknowledge({success: true, complete: result.complete});
+        })
+        .catch(error => {
+          if (typeof acknowledge === 'function') acknowledge({success: false, error: error?.message || 'Không lưu được file vào thiết bị.'});
+        });
+    });
+
 
     createdSocket.on("connect", () => {
       if (socket !== createdSocket) return;
@@ -239,6 +348,14 @@ export const connectSocket = (
         });
         console.log("Tham gia phòng khi kết nối:", currentChatRoomId);
       }
+      setTimeout(() => {
+        if (socket !== createdSocket || !createdSocket.connected) return;
+        for (const roomId of loadCachedRoomIds(accountId)) {
+          for (const message of loadRoomMessages(accountId, roomId)) {
+            if (hasUncachedMedia(message as MediaMessage)) requestMissingLocalFiles(accountId, {...message, roomId});
+          }
+        }
+      }, 1600);
       if (outboxAccountId) {
         getOutboxMessages(outboxAccountId).forEach(item => {
           if (item.lastAttemptAt) retryOutboxMessage(outboxAccountId, item.id);

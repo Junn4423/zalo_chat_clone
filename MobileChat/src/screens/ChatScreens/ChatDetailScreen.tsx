@@ -5,7 +5,7 @@ import {errorCodes as documentPickerErrorCodes, isErrorWithCode as isDocumentPic
 import Icon from "react-native-vector-icons/FontAwesome";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { launchCamera, launchImageLibrary, Asset } from 'react-native-image-picker';
-import { sendMessage, retryQueuedMessage, onReceiveMessage, requestPendingMessages, getFileType, uploadFile, uploadFiles, markMessageAsRead, onMarkAsReadSuccess, onMessageRead, offMarkAsReadEvents, offMessageRead, offReceiveMessage, socket } from "../../utils/socket";
+import { sendMessage, retryQueuedMessage, onReceiveMessage, onLocalMediaReady, requestPendingMessages, getFileType, uploadFile, uploadFiles, markMessageAsRead, onMarkAsReadSuccess, onMessageRead, offMarkAsReadEvents, offMessageRead, offReceiveMessage, socket } from "../../utils/socket";
 import { useAuthStore } from "../../auth/store/login.store";
 import { useUnreadStore } from "../../store/unreadStore";
 import {TypingPresenceTimers} from '../../utils/typingPresence';
@@ -691,6 +691,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
 
   const mapHistoryMessages = useCallback((items: any[], fromServer = false) => items.map(msg => ({
     _id: msg._id,
+    roomId: String(msg.roomId || chatId),
     from: msg.userId ?? msg.from,
     to: chatId,
     content: msg.content,
@@ -703,6 +704,9 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     forwardedFrom: msg.forwardedFrom,
     reactions: msg.reactions ?? [],
     clientMessageId: msg.clientMessageId,
+    pendingDeliveryTo: Array.isArray(msg.pendingDeliveryTo) ? msg.pendingDeliveryTo.map(String) : [],
+    relayPending: Boolean(msg.relayPending),
+    offlineQueued: Boolean(msg.offlineQueued),
     serverBacked: msg.serverBacked ?? fromServer,
     editedAt: msg.editedAt ?? null,
     deletedAt: msg.deletedAt ?? null,
@@ -711,6 +715,17 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     createdAt: msg.createdAt ?? msg.timestamp ?? new Date().toISOString(),
     isMine: Boolean(auth?.user?.username && (msg.userId ?? msg.from) === auth.user.username),
   })), [auth, chatId]);
+
+  useEffect(() => onLocalMediaReady(({roomId, messageId}) => {
+    const accountId = String(auth?.user?.username || '');
+    if (!accountId || String(roomId) !== String(chatId)) return;
+    const cachedMessage = loadRoomMessages(accountId, String(roomId))
+      .find(item => String(item?._id || '') === String(messageId));
+    if (!cachedMessage) return;
+    void cacheMessageMedia(accountId, cachedMessage as MediaMessage, auth?.token).then(localMessage => {
+      setMessages(previous => mergeMessages(previous, mapHistoryMessages([localMessage])));
+    }).catch(error => console.warn('Unable to refresh received local attachment:', error));
+  }), [auth?.token, auth?.user?.username, chatId, mapHistoryMessages]);
 
   const rememberLatestMessage = useCallback((items: any[]) => {
     items.forEach(item => {

@@ -5,7 +5,7 @@ import Room from '../models/Room.js';
 import { getContext, runWithContext } from '../utils/context.js';
 import { assertCanContactInRoom } from './contact-policy.service.js';
 import {normalizeGroupPoll, serializeGroupPoll} from './groupPoll.service.js';
-import {deleteUnreferencedMedia} from './relayDelivery.service.js';
+import {registerOnlineLocalFileTransfers} from './localFileTransfer.service.js';
 
 // Lưu tin nhắn
 export const createReplyPreview = async (roomId, replyToId, fallbackPreview) => {
@@ -111,19 +111,16 @@ export const saveMessage = async ({ roomId, userId, content, type = 'text', file
   });
 };
 
-// New message payloads are not chat history on the server. Text is persisted
-// only for recipients without an active socket in this room. Media messages
-// are held temporarily for every recipient so the uploaded bytes cannot be
-// removed before every recipient has cached a local copy.
-export const saveMessageForDelivery = async ({io, room, messageData, keepForAllRecipients = false}) => {
+// New message payloads are not chat history on the server. Only recipients
+// without an active socket in the room get a temporary database delivery row.
+export const saveMessageForDelivery = async ({io, room, messageData}) => {
   const roomId = String(room._id || room.id);
   const senderId = String(messageData.userId);
   const recipientIds = [...new Set((room.participants || []).map(String).filter(id => id !== senderId))];
   const connectedSockets = await io.in(roomId).fetchSockets();
   const onlineIds = new Set(connectedSockets.map(peer => String(peer.userId || peer.data?.userId || '')).filter(Boolean));
-  const pendingDeliveryTo = keepForAllRecipients
-    ? recipientIds
-    : recipientIds.filter(recipientId => !onlineIds.has(recipientId));
+  const pendingDeliveryTo = recipientIds.filter(recipientId => !onlineIds.has(recipientId));
+  const onlineRecipients = recipientIds.filter(recipientId => onlineIds.has(recipientId));
   const savedMessage = await saveMessage({
     ...messageData,
     pendingDeliveryTo,
@@ -132,6 +129,15 @@ export const saveMessageForDelivery = async ({io, room, messageData, keepForAllR
     relayExpiresAt: null,
     persist: pendingDeliveryTo.length > 0,
   });
+  if (messageData.fileMeta?.fileUrl && onlineRecipients.length) {
+    registerOnlineLocalFileTransfers({
+      messageId: savedMessage._id,
+      roomId,
+      senderId,
+      recipientIds: onlineRecipients,
+      fileMeta: messageData.fileMeta,
+    });
+  }
   const queuedFor = savedMessage.deduplicated
     ? (savedMessage.pendingDeliveryTo || []).map(String)
     : pendingDeliveryTo;
@@ -159,9 +165,6 @@ export const saveMessageForDelivery = async ({io, room, messageData, keepForAllR
       createdAt: savedMessage.timestamp,
     },
   };
-  if (!queuedFor.length && keepForAllRecipients && messageData.fileMeta) {
-    await deleteUnreferencedMedia({fileMeta: messageData.fileMeta});
-  }
   io.to(roomId).emit('receiveMessage', payload);
   return {savedMessage, payload, pendingDeliveryTo: queuedFor};
 };
@@ -232,30 +235,6 @@ export const getMessagesService = async (roomId, { limit = 25, page = 1, before,
     throw new Error(`Lỗi lấy tin nhắn: ${error.message}`);
   }
 };
-
-export const uploadFileService = async (userId, roomId, meta, io, replyToId, replyToPreview) => {
-  const replyTo = await createReplyPreview(roomId, replyToId, replyToPreview);
-  const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id type participants').lean();
-  if (!room) throw Object.assign(new Error('Không có quyền gửi tin nhắn vào phòng này'), {status: 403});
-  await saveMessageForDelivery({
-    io,
-    room,
-    keepForAllRecipients: true,
-    roomId,
-    messageData: {
-      roomId,
-      userId,
-      content: '',
-      type: meta.fileType.startsWith('image') ? 'image' :
-        meta.fileType.startsWith('video') ? 'video' :
-          meta.fileType.startsWith('audio') ? 'audio' : 'file',
-      fileMeta: meta,
-      replyTo,
-    },
-  });
-  return meta;
-
-}
 
 const getMessageAndAuthorizedRoom = async (messageId, userId) => {
   if (!mongoose.Types.ObjectId.isValid(messageId)) {
@@ -356,7 +335,6 @@ export const forwardMessageService = async ({messageId, userId, targetRoomId, io
   const {savedMessage: forwarded} = await saveMessageForDelivery({
     io,
     room: targetRoom,
-    keepForAllRecipients: Boolean(fileMeta?.fileUrl),
     messageData: {
       roomId: targetRoom._id.toString(),
       userId,

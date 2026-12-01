@@ -95,6 +95,18 @@ const emitCallEventToUsers = (io, roomId, from, signal, userIds) => {
 const removeCall = call => {
   if (activeCalls.get(String(call.roomId))?.callId === call.callId) activeCalls.delete(String(call.roomId));
 };
+const hasLiveCallRecord = async call => {
+  if (!call?.recordId || !mongoose.Types.ObjectId.isValid(String(call.recordId))) return false;
+  const now = Date.now();
+  return Boolean(await Call.exists({
+    _id: call.recordId,
+    roomId: String(call.roomId),
+    $or: [
+      {status: 'pending', inviteExpiresAt: {$gt: new Date(now)}},
+      {status: 'answered', startedAt: {$gt: new Date(now - ACTIVE_CALL_TTL_MS)}},
+    ],
+  }));
+};
 const ensureHiddenRoomAccess = async (socket, roomId, token) => {
   try {
     await assertHiddenChatRoomAccess({userId: socket.userId, roomId, token});
@@ -151,6 +163,8 @@ export const handleCallEvents = (socket, io) => {
       if (!room) return;
       if (await ensureHiddenRoomAccess(socket, roomId, hiddenChatAccessToken)) return;
       const call = await endCallService({ roomId, userId: senderId, reason, io });
+      const activeCall = activeCalls.get(String(roomId));
+      if (activeCall) removeCall(activeCall);
 
       // Gửi cho tất cả mọi người trong phòng, bao gồm cả người gửi
       io.to(roomId).emit("call:end", {
@@ -190,6 +204,13 @@ export const handleCallEvents = (socket, io) => {
       const roomId = String(data.roomId);
       const senderId = String(socket.userId);
       let call = activeCalls.get(roomId);
+      // A process-local entry may outlive a timed-out/ended DB record if the
+      // owner's other device kept its socket connected. Reconcile it before
+      // rejecting a new invitation or processing a later signal.
+      if (call && !(await hasLiveCallRecord(call))) {
+        removeCall(call);
+        call = null;
+      }
       if (!call) call = await restoreActiveCall(roomId, signal.kind === 'invite' ? undefined : signal.callId);
       const acknowledge = result => { if (typeof ack === 'function') ack(result); };
 

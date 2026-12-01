@@ -15,7 +15,8 @@
     "socket.io": "^4.8.1"
   },
   "scripts": {
-    "dev": "nodemon src/index.js"
+    "dev": "nodemon src/index.js",
+    "smoke:offline-relay": "node tests/offlineRelay.smoke.mjs"
   },
   "devDependencies": {
     "nodemon": "^3.1.10"

@@ -17,6 +17,8 @@ const snapshotKey = (username: string) => `conversations:${userKey(username)}`;
 const roomIndexKey = (username: string) => `rooms:${userKey(username)}`;
 const roomMessagesKey = (username: string, roomId: string) =>
   `messages:${userKey(username)}:${encodeURIComponent(roomId)}`;
+const localUnreadKey = (username: string) => `local-unread:${userKey(username)}`;
+const localReadKey = (username: string) => `local-read:${userKey(username)}`;
 
 export function loadConversationSnapshot(username: string): ConversationSnapshot | null {
   try {
@@ -47,9 +49,29 @@ export function loadRoomMessages(username: string, roomId: string): any[] {
 
 export function saveRoomMessages(username: string, roomId: string, incoming: any[]) {
   try {
+    const cachedRaw = cache.getString(roomMessagesKey(username, roomId));
+    const cached: any[] = cachedRaw ? JSON.parse(cachedRaw) : [];
+    const previousById = new Map<string, any>();
+    cached.forEach(message => { if (message?._id) previousById.set(String(message._id), message); });
     const byId = new Map<string, any>();
     incoming.forEach(message => {
-      if (message?._id) byId.set(String(message._id), message);
+      if (!message?._id) return;
+      const previous = previousById.get(String(message._id));
+      const next = {...message};
+      if (previous?.fileMeta && next.fileMeta) {
+        const sameFile = previous.fileMeta.fileUrl && previous.fileMeta.fileUrl === next.fileMeta.fileUrl;
+        if (sameFile && previous.fileMeta.localUri && !next.fileMeta.localUri) {
+          next.fileMeta = {...next.fileMeta, localUri: previous.fileMeta.localUri};
+        }
+        if (Array.isArray(previous.fileMeta.images) && Array.isArray(next.fileMeta.images)) {
+          const localByUrl = new Map(previous.fileMeta.images.map((image: any) => [String(image.fileUrl || ''), image.localUri]));
+          next.fileMeta = {...next.fileMeta, images: next.fileMeta.images.map((image: any) => ({
+            ...image,
+            ...(!image.localUri && image.fileUrl && localByUrl.get(String(image.fileUrl)) ? {localUri: localByUrl.get(String(image.fileUrl))} : {}),
+          }))};
+        }
+      }
+      byId.set(String(message._id), next);
     });
     const messages = [...byId.values()]
       .sort((left, right) => {
@@ -69,6 +91,81 @@ export function saveRoomMessages(username: string, roomId: string, incoming: any
   }
 }
 
+export function addLocalUnreadMessage(username: string, roomId: string, messageId: string) {
+  if (!username || !roomId || !messageId) return false;
+  try {
+    const key = localUnreadKey(username);
+    const raw = cache.getString(key);
+    const unread: Record<string, string[]> = raw ? JSON.parse(raw) : {};
+    const readRaw = cache.getString(localReadKey(username));
+    const read: Record<string, string[]> = readRaw ? JSON.parse(readRaw) : {};
+    if (Array.isArray(read[roomId]) && read[roomId].includes(messageId)) return false;
+    const current = Array.isArray(unread[roomId]) ? unread[roomId] : [];
+    if (current.includes(messageId)) return false;
+    unread[roomId] = [...current, messageId];
+    cache.set(key, JSON.stringify(unread));
+    return true;
+  } catch (error) {
+    console.warn('Unable to save local unread message', error);
+    return false;
+  }
+}
+
+export function countLocalUnreadMessages(username: string, roomId: string) {
+  if (!username || !roomId) return 0;
+  try {
+    const raw = cache.getString(localUnreadKey(username));
+    const unread: Record<string, string[]> = raw ? JSON.parse(raw) : {};
+    return Array.isArray(unread[roomId]) ? unread[roomId].length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function markLocalRoomRead(username: string, roomId: string) {
+  if (!username || !roomId) return;
+  try {
+    const key = localUnreadKey(username);
+    const raw = cache.getString(key);
+    const unread: Record<string, string[]> = raw ? JSON.parse(raw) : {};
+    const messageIds = Array.isArray(unread[roomId]) ? unread[roomId] : [];
+    if (messageIds.length) {
+      const readKey = localReadKey(username);
+      const readRaw = cache.getString(readKey);
+      const read: Record<string, string[]> = readRaw ? JSON.parse(readRaw) : {};
+      read[roomId] = [...new Set([...(read[roomId] || []), ...messageIds])].slice(-500);
+      cache.set(readKey, JSON.stringify(read));
+    }
+    if (!(roomId in unread)) return;
+    delete unread[roomId];
+    cache.set(key, JSON.stringify(unread));
+  } catch (error) {
+    console.warn('Unable to clear local unread messages', error);
+  }
+}
+
+export function markLocalMessageRead(username: string, roomId: string, messageId: string) {
+  if (!username || !roomId || !messageId) return;
+  try {
+    const readKey = localReadKey(username);
+    const readRaw = cache.getString(readKey);
+    const read: Record<string, string[]> = readRaw ? JSON.parse(readRaw) : {};
+    read[roomId] = [...new Set([...(read[roomId] || []), messageId])].slice(-500);
+    cache.set(readKey, JSON.stringify(read));
+
+    const unreadKey = localUnreadKey(username);
+    const unreadRaw = cache.getString(unreadKey);
+    const unread: Record<string, string[]> = unreadRaw ? JSON.parse(unreadRaw) : {};
+    if (Array.isArray(unread[roomId])) {
+      unread[roomId] = unread[roomId].filter(id => id !== messageId);
+      if (!unread[roomId].length) delete unread[roomId];
+      cache.set(unreadKey, JSON.stringify(unread));
+    }
+  } catch (error) {
+    console.warn('Unable to mark local message as read', error);
+  }
+}
+
 export function clearUserOfflineCache(username: string) {
   try {
     const rawIndex = cache.getString(roomIndexKey(username));
@@ -76,6 +173,8 @@ export function clearUserOfflineCache(username: string) {
     roomIds.forEach(roomId => cache.delete(roomMessagesKey(username, roomId)));
     cache.delete(roomIndexKey(username));
     cache.delete(snapshotKey(username));
+    cache.delete(localUnreadKey(username));
+    cache.delete(localReadKey(username));
   } catch (error) {
     console.warn('Unable to clear offline chat cache', error);
   }

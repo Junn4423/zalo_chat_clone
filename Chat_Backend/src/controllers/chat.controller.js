@@ -1,4 +1,4 @@
-import { saveMessage, createReplyPreview, getMessagesService, uploadFileService, markMessageAsRead, markAllMessagesAsRead, getUnreadMessagesCount, editMessageService, deleteMessageService, toggleMessageReactionService, forwardMessageService } from '../../services/chat.service.js';
+import { saveMessageForDelivery, createReplyPreview, getMessagesService, uploadFileService, markMessageAsRead, markAllMessagesAsRead, getUnreadMessagesCount, editMessageService, deleteMessageService, toggleMessageReactionService, forwardMessageService } from '../../services/chat.service.js';
 import Room from '../../models/Room.js';
 import User from '../../models/User.js';
 import mongoose from 'mongoose';
@@ -6,6 +6,22 @@ import fs from 'fs/promises';
 import Message from '../../models/Message.js';
 import {serializeGroupPoll, serializeGroupPollDetails, recalculatePollCounts, GROUP_POLL_LIMITS} from '../../services/groupPoll.service.js';
 import {randomUUID} from 'crypto';
+
+function parseReplyToPreview(value) {
+  if (!value) return undefined;
+  let parsed = value;
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value); } catch { return undefined; }
+  }
+  if (!parsed || typeof parsed !== 'object') return undefined;
+  return {
+    messageId: String(parsed.messageId || ''),
+    userId: String(parsed.userId || ''),
+    content: String(parsed.content || '').slice(0, 300),
+    type: String(parsed.type || 'text'),
+    fileName: String(parsed.fileName || '').slice(0, 255),
+  };
+}
 
 const requireRoom = async (req, res) => {
   const { roomId } = req.query;
@@ -159,7 +175,8 @@ export const sendMessages = async (req, res) => {
       return res.status(403).json({ error: 'Bạn không có quyền gửi tin nhắn vào phòng này' });
     }
 
-    let messageData = { roomId, userId, content, type: 'text', replyTo: await createReplyPreview(roomId, replyToId) };
+    const replyToPreview = parseReplyToPreview(req.body?.replyToPreview);
+    let messageData = { roomId, userId, content, type: 'text', replyTo: await createReplyPreview(roomId, replyToId, replyToPreview) };
     if (req.file) {
       messageData = {
         ...messageData,
@@ -178,7 +195,12 @@ export const sendMessages = async (req, res) => {
       return res.status(400).json({ error: 'content là bắt buộc cho tin nhắn văn bản' });
     }
 
-    const message = await saveMessage(messageData);
+    const {savedMessage: message} = await saveMessageForDelivery({
+      io: req.app.get('io'),
+      room,
+      messageData,
+      keepForAllRecipients: Boolean(messageData.fileMeta?.fileUrl),
+    });
     res.status(201).json(message);
   } catch (error) {
     res.status(error.status || 500).json({ error: `Lỗi gửi tin nhắn: ${error.message}` });
@@ -190,7 +212,8 @@ export const uploadFile = async (req, res) => {
   const uploadedFiles = req.files || (req.file ? [req.file] : []);
   try {
     const io = req.app.get('io');
-    const { roomId, replyToId } = req.body;
+  const { roomId, replyToId } = req.body;
+    const replyToPreview = parseReplyToPreview(req.body?.replyToPreview);
     const userId = req.userId;
 
     if (!uploadedFiles.length) return res.status(400).json({ error: 'Chưa có file' });
@@ -218,16 +241,9 @@ export const uploadFile = async (req, res) => {
     let result;
     if (groupedPhotos) {
       const images = uploadedFiles.map(makeMeta);
-      const replyTo = await createReplyPreview(roomId, replyToId);
-      const savedMessage = await saveMessage({roomId, userId, content: '', type: 'image', fileMeta: {...images[0], images}, replyTo});
-      io.to(roomId).emit('receiveMessage', {
-        _id: savedMessage._id, from: userId, to: [], content: '', type: 'image',
-        createdAt: savedMessage.timestamp, roomId, fileMeta: savedMessage.fileMeta,
-        replyTo: savedMessage.replyTo || null,
-      });
-      result = savedMessage.fileMeta;
+      result = await uploadFileService(userId, roomId, {...images[0], images}, io, replyToId, replyToPreview);
     } else {
-      result = await uploadFileService(userId, roomId, makeMeta(uploadedFiles[0]), io, replyToId);
+      result = await uploadFileService(userId, roomId, makeMeta(uploadedFiles[0]), io, replyToId, replyToPreview);
     }
 
     return res.json({ success: true, result });

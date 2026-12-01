@@ -5,16 +5,30 @@ import Room from '../models/Room.js';
 import { getContext, runWithContext } from '../utils/context.js';
 import { assertCanContactInRoom } from './contact-policy.service.js';
 import {normalizeGroupPoll, serializeGroupPoll} from './groupPoll.service.js';
+import {deleteUnreferencedMedia} from './relayDelivery.service.js';
 
 // Lưu tin nhắn
-export const createReplyPreview = async (roomId, replyToId) => {
+export const createReplyPreview = async (roomId, replyToId, fallbackPreview) => {
   if (!replyToId) return undefined;
   if (!mongoose.Types.ObjectId.isValid(replyToId)) throw new Error('replyToId không hợp lệ');
 
   const original = await Message.findOne({ _id: replyToId, roomId })
     .select('_id userId content type fileMeta.fileName')
     .lean();
-  if (!original) throw new Error('Không tìm thấy tin nhắn được trả lời trong phòng này');
+  if (!original) {
+    const allowedTypes = ['text', 'file', 'image', 'video', 'audio', 'call', 'sticker', 'location', 'gif', 'poll'];
+    if (!fallbackPreview || String(fallbackPreview.messageId || '') !== String(replyToId)
+      || !allowedTypes.includes(String(fallbackPreview.type || 'text'))) {
+      throw new Error('Không tìm thấy tin nhắn được trả lời trong phòng này');
+    }
+    return {
+      messageId: new mongoose.Types.ObjectId(replyToId),
+      userId: String(fallbackPreview.userId || ''),
+      content: String(fallbackPreview.content || '').slice(0, 300),
+      type: String(fallbackPreview.type || 'text'),
+      fileName: String(fallbackPreview.fileName || '').slice(0, 255) || undefined,
+    };
+  }
 
   return {
     messageId: original._id,
@@ -25,7 +39,7 @@ export const createReplyPreview = async (roomId, replyToId) => {
   };
 };
 
-export const saveMessage = async ({ roomId, userId, content, type = 'text', fileMeta, location, poll, replyTo, forwardedFrom, clientMessageId }) => {
+export const saveMessage = async ({ roomId, userId, content, type = 'text', fileMeta, location, poll, replyTo, forwardedFrom, clientMessageId, pendingDeliveryTo, relayExpiresAt, persist = true }) => {
   const context = getContext();
   return runWithContext(context, async () => {
     try {
@@ -59,7 +73,7 @@ export const saveMessage = async ({ roomId, userId, content, type = 'text', file
       }
 
       // Lấy thời gian Việt Nam (UTC+7)
-      if (clientMessageId) {
+      if (persist && clientMessageId) {
         const existing = await Message.findOne({roomId, userId, clientMessageId}).lean();
         if (existing) return {...existing, deduplicated: true};
       }
@@ -73,19 +87,21 @@ export const saveMessage = async ({ roomId, userId, content, type = 'text', file
         forwardedFrom,
         ...(clientMessageId ? {clientMessageId} : {}),
         timestamp: new Date(),
-        status: 'pending',
+        status: persist ? 'pending' : 'sent',
+        ...(relayExpiresAt !== undefined ? {relayExpiresAt} : {}),
+        ...(Array.isArray(pendingDeliveryTo) ? {pendingDeliveryTo: [...new Set(pendingDeliveryTo.map(String))]} : {}),
       };
       if (fileMeta && typeof fileMeta === 'object') messageData.fileMeta = fileMeta;
       if (location && typeof location === 'object') messageData.location = location;
       if (normalizedPoll) messageData.poll = normalizedPoll;
 
       const message = new Message(messageData);
-      await message.save();
+      if (persist) await message.save();
       const saved = message.toObject();
       if (saved.poll) saved.poll = serializeGroupPoll(saved.poll, userId);
       return saved;
     } catch (error) {
-      if (error?.code === 11000 && clientMessageId) {
+      if (error?.code === 11000 && persist && clientMessageId) {
         const existing = await Message.findOne({roomId, userId, clientMessageId}).lean();
         if (existing) return {...existing, deduplicated: true};
       }
@@ -93,6 +109,61 @@ export const saveMessage = async ({ roomId, userId, content, type = 'text', file
       throw Object.assign(new Error(`Lỗi lưu tin nhắn: ${error.message}`), {status: error.status || 500});
     }
   });
+};
+
+// New message payloads are not chat history on the server. Text is persisted
+// only for recipients without an active socket in this room. Media messages
+// are held temporarily for every recipient so the uploaded bytes cannot be
+// removed before every recipient has cached a local copy.
+export const saveMessageForDelivery = async ({io, room, messageData, keepForAllRecipients = false}) => {
+  const roomId = String(room._id || room.id);
+  const senderId = String(messageData.userId);
+  const recipientIds = [...new Set((room.participants || []).map(String).filter(id => id !== senderId))];
+  const connectedSockets = await io.in(roomId).fetchSockets();
+  const onlineIds = new Set(connectedSockets.map(peer => String(peer.userId || peer.data?.userId || '')).filter(Boolean));
+  const pendingDeliveryTo = keepForAllRecipients
+    ? recipientIds
+    : recipientIds.filter(recipientId => !onlineIds.has(recipientId));
+  const savedMessage = await saveMessage({
+    ...messageData,
+    pendingDeliveryTo,
+    // Offline messages stay queued until their recipient comes back and
+    // confirms local persistence; they do not expire by the old history TTL.
+    relayExpiresAt: null,
+    persist: pendingDeliveryTo.length > 0,
+  });
+  const queuedFor = savedMessage.deduplicated
+    ? (savedMessage.pendingDeliveryTo || []).map(String)
+    : pendingDeliveryTo;
+  const payload = {
+    _id: savedMessage._id,
+    roomId,
+    roomType: room.type,
+    from: senderId,
+    to: recipientIds,
+    content: savedMessage.content,
+    type: savedMessage.type,
+    createdAt: savedMessage.timestamp,
+    fileMeta: savedMessage.fileMeta || null,
+    location: savedMessage.location || null,
+    poll: savedMessage.poll || null,
+    replyTo: savedMessage.replyTo || null,
+    forwardedFrom: savedMessage.forwardedFrom || null,
+    clientMessageId: savedMessage.clientMessageId || undefined,
+    pendingDeliveryTo: queuedFor,
+    relayPending: queuedFor.length > 0,
+    serverBacked: false,
+    lastMessage: {
+      content: savedMessage.content,
+      type: savedMessage.type,
+      createdAt: savedMessage.timestamp,
+    },
+  };
+  if (!queuedFor.length && keepForAllRecipients && messageData.fileMeta) {
+    await deleteUnreferencedMedia({fileMeta: messageData.fileMeta});
+  }
+  io.to(roomId).emit('receiveMessage', payload);
+  return {savedMessage, payload, pendingDeliveryTo: queuedFor};
 };
 
 // Lấy lịch sử tin nhắn
@@ -105,7 +176,15 @@ export const getMessagesService = async (roomId, { limit = 25, page = 1, before,
       throw new Error('limit, page hoặc cursor không hợp lệ');
     }
 
-    const roomFilter = { roomId };
+    const roomFilter = {
+      roomId,
+      $and: [{
+        $or: [
+          {pendingDeliveryTo: {$exists: false}},
+          {pendingDeliveryTo: {$size: 0}},
+        ],
+      }],
+    };
     if (userId) roomFilter.deletedFor = { $ne: userId };
     let cursor = null;
     let direction = 'page';
@@ -115,9 +194,9 @@ export const getMessagesService = async (roomId, { limit = 25, page = 1, before,
       cursor = await Message.findOne({ _id: cursorId, roomId }).select('_id timestamp').lean();
       if (!cursor) throw new Error('Không tìm thấy tin nhắn làm mốc trong phòng này');
       direction = before ? 'before' : 'after';
-      roomFilter.$or = direction === 'before'
+      roomFilter.$and.push({$or: direction === 'before'
         ? [{ timestamp: { $lt: cursor.timestamp } }, { timestamp: cursor.timestamp, _id: { $lt: cursor._id } }]
-        : [{ timestamp: { $gt: cursor.timestamp } }, { timestamp: cursor.timestamp, _id: { $gt: cursor._id } }];
+        : [{ timestamp: { $gt: cursor.timestamp } }, { timestamp: cursor.timestamp, _id: { $gt: cursor._id } }]});
     }
 
     const isAscending = direction === 'after';
@@ -154,32 +233,26 @@ export const getMessagesService = async (roomId, { limit = 25, page = 1, before,
   }
 };
 
-export const uploadFileService = async (userId, roomId, meta, io, replyToId) => {
-  const replyTo = await createReplyPreview(roomId, replyToId);
-  // Lưu tin nhắn với file meta
-  const savedMessage = await saveMessage({
+export const uploadFileService = async (userId, roomId, meta, io, replyToId, replyToPreview) => {
+  const replyTo = await createReplyPreview(roomId, replyToId, replyToPreview);
+  const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id type participants').lean();
+  if (!room) throw Object.assign(new Error('Không có quyền gửi tin nhắn vào phòng này'), {status: 403});
+  await saveMessageForDelivery({
+    io,
+    room,
+    keepForAllRecipients: true,
     roomId,
-    userId,
-    content: '',
-    type: meta.fileType.startsWith('image') ? 'image' :
-      meta.fileType.startsWith('video') ? 'video' :
-        meta.fileType.startsWith('audio') ? 'audio' : 'file',
-    fileMeta: meta,
-    replyTo,
+    messageData: {
+      roomId,
+      userId,
+      content: '',
+      type: meta.fileType.startsWith('image') ? 'image' :
+        meta.fileType.startsWith('video') ? 'video' :
+          meta.fileType.startsWith('audio') ? 'audio' : 'file',
+      fileMeta: meta,
+      replyTo,
+    },
   });
-
-  io.to(roomId).emit("receiveMessage", {
-    _id: savedMessage._id,
-    from: userId,
-    to: [],
-    content: meta.fileUrl,
-    type: savedMessage.type,
-    createdAt: savedMessage.timestamp,
-    roomId: roomId,
-    fileMeta: meta,
-    replyTo: savedMessage.replyTo || null,
-  });
-
   return meta;
 
 }
@@ -280,28 +353,20 @@ export const forwardMessageService = async ({messageId, userId, targetRoomId, io
   const fileMeta = typeof original.fileMeta?.toObject === 'function'
     ? original.fileMeta.toObject()
     : original.fileMeta;
-  const forwarded = await saveMessage({
-    roomId: targetRoom._id.toString(),
-    userId,
-    content: original.content,
-    type: original.type,
-    ...(original.location ? {location: typeof original.location.toObject === 'function' ? original.location.toObject() : original.location} : {}),
-    ...(fileMeta ? {fileMeta} : {}),
-    forwardedFrom: {messageId: original._id, userId: original.userId},
+  const {savedMessage: forwarded} = await saveMessageForDelivery({
+    io,
+    room: targetRoom,
+    keepForAllRecipients: Boolean(fileMeta?.fileUrl),
+    messageData: {
+      roomId: targetRoom._id.toString(),
+      userId,
+      content: original.content,
+      type: original.type,
+      ...(original.location ? {location: typeof original.location.toObject === 'function' ? original.location.toObject() : original.location} : {}),
+      ...(fileMeta ? {fileMeta} : {}),
+      forwardedFrom: {messageId: original._id, userId: original.userId},
+    },
   });
-  const payload = {
-    _id: forwarded._id,
-    roomId: targetRoom._id,
-    from: userId,
-    to: targetRoom.participants.filter(id => String(id) !== String(userId)),
-    content: forwarded.content,
-    type: forwarded.type,
-    createdAt: forwarded.timestamp,
-    fileMeta: forwarded.fileMeta,
-    location: forwarded.location,
-    forwardedFrom: forwarded.forwardedFrom,
-  };
-  io.to(targetRoom._id.toString()).emit('receiveMessage', payload);
   return forwarded;
 };
 
@@ -392,7 +457,11 @@ export const getUnreadMessagesCount = async (roomId, userId) => {
         deletedAt: null,
         deletedFor: { $ne: userId },
       userId: { $ne: userId }, // Không đếm tin nhắn của chính user
-      readBy: { $ne: userId } // Tin nhắn chưa được user đọc
+      readBy: { $ne: userId }, // Tin nhắn chưa được user đọc
+      $or: [
+        {pendingDeliveryTo: {$exists: false}},
+        {pendingDeliveryTo: {$size: 0}},
+      ],
     });
 
     return unreadCount;

@@ -2,7 +2,9 @@ import client from '../services/client';
 import {registerSocketSessionInvalidator} from '../services/sessionLifecycle';
 import constants from '../contents/Api_URL';
 import {useAuthStore} from '../auth/store/login.store';
-import {keepPickedAttachmentLocal, rememberLocalMedia} from '../services/ChatAPI/localMedia';
+import {cacheMessageMedia, hasUncachedMedia, keepPickedAttachmentLocal, rememberLocalMedia, type MediaMessage} from '../services/ChatAPI/localMedia';
+import {addLocalUnreadMessage, loadRoomMessages, saveRoomMessages} from '../services/ChatAPI/offlineCache';
+import {useUnreadStore} from '../store/unreadStore';
 
 function uploadedAttachmentMetas(value: any): Array<{fileUrl?: string}> {
   const meta = value?.fileMeta || value?.result?.fileMeta || value;
@@ -11,7 +13,7 @@ function uploadedAttachmentMetas(value: any): Array<{fileUrl?: string}> {
 }
 
 // Hàm upload file lên server, trả về url
-export async function uploadFiles(files: Array<{ uri: string, name: string, type: string, duration?: number }>, roomId: string, replyToId?: string): Promise<any | null> {
+export async function uploadFiles(files: Array<{ uri: string, name: string, type: string, duration?: number }>, roomId: string, replyToId?: string, replyToPreview?: OutboxMessage['replyToPreview']): Promise<any | null> {
   try {
     const auth = useAuthStore.getState().auth;
     const accountId = String(auth?.user?.username || '');
@@ -27,6 +29,7 @@ export async function uploadFiles(files: Array<{ uri: string, name: string, type
       formData.append('fileDuration', String(audioDuration));
     }
     if (replyToId) formData.append('replyToId', replyToId);
+    if (replyToPreview) formData.append('replyToPreview', JSON.stringify(replyToPreview));
 
     const response = await client.post(constants.API_URLS.UPLOAD, formData, {
       timeout: 90000,
@@ -54,8 +57,8 @@ export async function uploadFiles(files: Array<{ uri: string, name: string, type
   }
 }
 
-export const uploadFile = (file: {uri: string; name: string; type: string; duration?: number}, roomId: string, replyToId?: string) =>
-  uploadFiles([file], roomId, replyToId);
+export const uploadFile = (file: {uri: string; name: string; type: string; duration?: number}, roomId: string, replyToId?: string, replyToPreview?: OutboxMessage['replyToPreview']) =>
+  uploadFiles([file], roomId, replyToId, replyToPreview);
 
 
 import { io, Socket } from "socket.io-client";
@@ -71,6 +74,58 @@ export let socket: Socket | null = null;
 let outboxAccountId = '';
 let flushingOutbox = false;
 const outboxWaiters = new Map<string, {resolve: (value: any) => void; reject: (error: Error) => void}>();
+const receivedMessageWrites = new Map<string, Promise<void>>();
+
+async function persistReceivedSocketMessage(accountId: string, rawMessage: any, token?: string) {
+  const roomId = String(rawMessage?.roomId || '');
+  const messageId = String(rawMessage?._id || '');
+  if (!accountId || !roomId || !messageId) return;
+  const key = `${accountId}:${roomId}:${messageId}`;
+  const activeWrite = receivedMessageWrites.get(key);
+  if (activeWrite) return activeWrite;
+
+  const write = (async () => {
+    const normalized = {
+      ...rawMessage,
+      userId: String(rawMessage.userId || rawMessage.from || ''),
+      timestamp: rawMessage.timestamp || rawMessage.createdAt || new Date().toISOString(),
+      createdAt: rawMessage.createdAt || rawMessage.timestamp || new Date().toISOString(),
+      serverBacked: false,
+    };
+    const senderId = String(normalized.userId || normalized.from || '');
+    if (rawMessage.serverBacked === false && senderId && senderId !== accountId
+      && addLocalUnreadMessage(accountId, roomId, messageId)) {
+      useUnreadStore.getState().incrementUnreadCount(roomId);
+    }
+    const mergeIntoCache = (message: any) => {
+      const current = loadRoomMessages(accountId, roomId);
+      saveRoomMessages(accountId, roomId, [...current.filter(item => String(item?._id || '') !== messageId), message]);
+    };
+    mergeIntoCache(normalized);
+
+    let cached = normalized;
+    if (hasUncachedMedia(cached as MediaMessage)) {
+      cached = await cacheMessageMedia(accountId, cached as MediaMessage, token);
+      mergeIntoCache(cached);
+    }
+
+    const pendingTo = Array.isArray(rawMessage.pendingDeliveryTo) ? rawMessage.pendingDeliveryTo.map(String) : [];
+    if (rawMessage.relayPending && (pendingTo.length === 0 || pendingTo.includes(accountId))
+      && !hasUncachedMedia(cached as MediaMessage) && socket?.connected) {
+      socket.emit('acknowledgeMessageDelivery', {
+        roomId,
+        messageId,
+        hiddenChatAccessToken: getHiddenChatAccessToken() || undefined,
+      });
+    }
+  })().catch(error => {
+    console.warn('Unable to save received message locally', error);
+  }).finally(() => {
+    receivedMessageWrites.delete(key);
+  });
+  receivedMessageWrites.set(key, write);
+  return write;
+}
 
 async function flushOutbox() {
   if (flushingOutbox || !outboxAccountId || !socket?.connected) return;
@@ -91,6 +146,7 @@ async function flushOutbox() {
           message: item.content,
           type: item.type,
           replyToId: item.replyToId,
+          replyToPreview: item.replyToPreview,
           mentions: item.mentions,
           clientMessageId: item.id,
           hiddenChatAccessToken: getHiddenChatAccessToken() || undefined,
@@ -163,12 +219,24 @@ export const connectSocket = (
       if (socket === createdSocket) createdSocket.emit('pong', timestamp);
     });
 
+    const accountId = normalizedUserId;
+    const token = String(chatToken || '');
+    createdSocket.on('receiveMessage', message => {
+      if (socket === createdSocket && outboxAccountId === accountId) {
+        void Promise.resolve().then(() => persistReceivedSocketMessage(accountId, message, token));
+      }
+    });
+
 
     createdSocket.on("connect", () => {
       if (socket !== createdSocket) return;
       console.log("Kết nối socket thành công:", socket ? socket.id : "unknown");
+      createdSocket.emit('requestPendingMessages');
       if (currentChatRoomId) {
-        createdSocket.emit("joinRoom", { roomId: currentChatRoomId, hiddenChatAccessToken: getHiddenChatAccessToken() || undefined });
+        const joinPayload = {roomId: currentChatRoomId, hiddenChatAccessToken: getHiddenChatAccessToken() || undefined};
+        createdSocket.emit("joinRoom", joinPayload, (result: any) => {
+          if (result?.success) createdSocket.emit('requestPendingMessages', joinPayload);
+        });
         console.log("Tham gia phòng khi kết nối:", currentChatRoomId);
       }
       if (outboxAccountId) {
@@ -231,12 +299,12 @@ export async function joinChatRooms(roomIds: string[]): Promise<string[]> {
   return joined;
 }
 
-export function sendMessage(roomId: string, message: string, type: string = "text", fileMeta?: any, replyToId?: string, location?: {latitude: number; longitude: number; accuracy?: number; liveSessionId?: string; isLive?: boolean; expiresAt?: string}, poll?: any, mentions?: string[]) {
+export function sendMessage(roomId: string, message: string, type: string = "text", fileMeta?: any, replyToId?: string, location?: {latitude: number; longitude: number; accuracy?: number; liveSessionId?: string; isLive?: boolean; expiresAt?: string}, poll?: any, mentions?: string[], replyToPreview?: OutboxMessage['replyToPreview']) {
   if ((type === 'text' || type === 'sticker' || type === 'gif') && !fileMeta) {
     if (!outboxAccountId) return Promise.reject(new Error('Chưa xác định tài khoản gửi tin nhắn.'));
     let item: OutboxMessage;
     try {
-      item = enqueueOutboxMessage({accountId: outboxAccountId, roomId, content: message, type, replyToId, mentions});
+      item = enqueueOutboxMessage({accountId: outboxAccountId, roomId, content: message, type, replyToId, replyToPreview, mentions});
     } catch (error: any) {
       return Promise.reject(new Error(error?.message || 'Không lưu được tin nhắn chờ gửi.'));
     }
@@ -252,7 +320,7 @@ export function sendMessage(roomId: string, message: string, type: string = "tex
   }
   const activeSocket = socket;
   return new Promise<{messageId: string}>((resolve, reject) => {
-    activeSocket.timeout(15000).emit("sendMessageTo", {roomId, message, type, fileMeta, replyToId, location, poll, mentions, hiddenChatAccessToken: getHiddenChatAccessToken() || undefined}, (error: Error | null, result: any) => {
+    activeSocket.timeout(15000).emit("sendMessageTo", {roomId, message, type, fileMeta, replyToId, replyToPreview, location, poll, mentions, hiddenChatAccessToken: getHiddenChatAccessToken() || undefined}, (error: Error | null, result: any) => {
       if (error) reject(new Error('Chưa nhận được xác nhận. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.'));
       else if (!result?.success) reject(new Error(result?.error || 'Không gửi được tin nhắn.'));
       else resolve(result);
@@ -275,6 +343,15 @@ export const getFileType = (fileType: string): "image" | "video" | "audio" | "fi
 export function onReceiveMessage(callback: (data: any) => void) {
   if (!socket) return;
   socket.on("receiveMessage", callback);
+}
+
+export function requestPendingMessages(roomId?: string) {
+  if (!socket?.connected) return;
+  const payload: Record<string, string> = {};
+  if (roomId) payload.roomId = String(roomId);
+  const token = getHiddenChatAccessToken();
+  if (token) payload.hiddenChatAccessToken = token;
+  socket.emit('requestPendingMessages', payload);
 }
 
 // Hủy đăng ký sự kiện nhận tin nhắn

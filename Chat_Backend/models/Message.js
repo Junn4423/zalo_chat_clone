@@ -86,6 +86,9 @@ const messageSchema = new mongoose.Schema({
     default: 'pending'
   },
   readBy: [{ type: String, ref: 'User' }], // Mảng userId của những người đã đọc tin nhắn
+  // Temporary delivery queue. A message is removed as soon as every target
+  // device confirms it has been persisted in its local chat cache.
+  pendingDeliveryTo: {type: [{ type: String, ref: 'User' }], default: []},
   editedAt: { type: Date, default: null },
   deletedAt: { type: Date, default: null },
   deletedBy: { type: String, default: null },
@@ -114,6 +117,7 @@ messageSchema.pre('validate', function (next) {
 
 messageSchema.index({ timestamp: -1 });
 messageSchema.index({ roomId: 1, timestamp: -1 });
+messageSchema.index({ pendingDeliveryTo: 1, timestamp: 1 });
 messageSchema.index({'location.liveSessionId': 1}, {sparse: true});
 messageSchema.index(
   { roomId: 1, userId: 1, clientMessageId: 1 },

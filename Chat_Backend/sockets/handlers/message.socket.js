@@ -1,9 +1,10 @@
-import { saveMessage, createReplyPreview, markMessageAsRead, markAllMessagesAsRead, getUnreadMessagesCount } from "../../services/chat.service.js";
+import { saveMessageForDelivery, createReplyPreview, markMessageAsRead, markAllMessagesAsRead, getUnreadMessagesCount } from "../../services/chat.service.js";
 import Room from "../../models/Room.js";
 import { runWithContext } from "../../utils/context.js";
 import Message from "../../models/Message.js";
 import {normalizeLocationPayload} from "../../services/liveLocation.service.js";
 import {assertHiddenChatRoomAccess} from "../../services/hiddenChatAccess.js";
+import {deliverPendingMessages, acknowledgeMessageDelivery} from "../../services/relayDelivery.service.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -12,7 +13,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Gửi tin nhắn đến phòng
-async function handleSendMessageTo(socket, io, { roomId, message, type = "text", fileMeta, location, poll, replyToId, clientMessageId, hiddenChatAccessToken }, callback) {
+async function handleSendMessageTo(socket, io, { roomId, message, type = "text", fileMeta, location, poll, replyToId, replyToPreview, clientMessageId, hiddenChatAccessToken }, callback) {
   try {
     const context = socket.context;
     if (!context?.userId) {
@@ -41,6 +42,9 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
           location: existing.location || null,
           replyTo: existing.replyTo || null,
           clientMessageId: idempotencyKey,
+          pendingDeliveryTo: existing.pendingDeliveryTo || [],
+          relayPending: Boolean(existing.pendingDeliveryTo?.length),
+          serverBacked: false,
           lastMessage: {content: existing.content, type: existing.type, createdAt: existing.timestamp},
         });
         if (typeof callback === 'function') callback({success: true, messageId: String(existing._id), deduplicated: true});
@@ -53,7 +57,7 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
       content: sanitizeMessageContent(message),
       type,
       ...(type === 'poll' ? {poll} : {}),
-      replyTo: await createReplyPreview(roomId, replyToId),
+      replyTo: await createReplyPreview(roomId, replyToId, replyToPreview),
       ...(idempotencyKey ? {clientMessageId: idempotencyKey} : {}),
     };
     if (type === 'location') {
@@ -63,7 +67,7 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
     await runWithContext(context, async () => {
       // Xử lý file nếu có
       if (fileMeta && fileMeta.fileData) {
-        const uploadDir = path.join(__dirname, "../../Uploads");
+        const uploadDir = path.resolve(process.env.CHAT_UPLOAD_DIR || path.join(__dirname, "../../Uploads"));
         if (!fs.existsSync(uploadDir)) {
           fs.mkdirSync(uploadDir, { recursive: true });
         }
@@ -90,31 +94,15 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
         throw new Error("Nội dung tin nhắn văn bản không được để trống");
       }
 
-      const savedMessage = await saveMessage(messageData);
-
-      // Gửi tin nhắn đến các thành viên khác trong phòng
-      const otherParticipants = room.participants.filter(p => p.toString() !== context.userId.toString());
-      const payload = {
-        _id: savedMessage._id,
-        roomId: room._id,
-        from: context.userId,
-        to: otherParticipants,
-        content: savedMessage.content,
-        type: savedMessage.type,
-        createdAt: savedMessage.timestamp,
-        fileMeta: savedMessage.fileMeta || null,
-        location: savedMessage.location || null,
-        poll: savedMessage.poll || null,
-        replyTo: savedMessage.replyTo || null,
-        clientMessageId: savedMessage.clientMessageId || undefined,
-        lastMessage: {
-          content: savedMessage.content,
-          type: savedMessage.type,
-          createdAt: savedMessage.timestamp
-        }
-      };
+      const {savedMessage, payload} = await saveMessageForDelivery({
+        io,
+        room,
+        messageData,
+        // Uploaded media is a temporary relay. Keep it until every recipient
+        // confirms that its local copy is safe.
+        keepForAllRecipients: Boolean(messageData.fileMeta?.fileUrl),
+      });
       if (savedMessage.deduplicated) socket.emit("receiveMessage", payload);
-      else io.to(room._id.toString()).emit("receiveMessage", payload);
 
       socket.emit("messageSent", { messageId: savedMessage._id, clientMessageId: savedMessage.clientMessageId || undefined });
       if (typeof callback === 'function') callback({success: true, messageId: String(savedMessage._id), deduplicated: Boolean(savedMessage.deduplicated)});
@@ -284,6 +272,27 @@ function sanitizeMessageContent(content) {
 // Đăng ký các sự kiện socket
 export const handleMessageEvents = (socket, io) => {
   socket.on("sendMessageTo", (data, callback) => handleSendMessageTo(socket, io, data || {}, callback));
+  socket.on('requestPendingMessages', async (data, callback) => {
+    try {
+      const result = await deliverPendingMessages(socket, data || {});
+      if (typeof callback === 'function') callback(result);
+    } catch (error) {
+      if (typeof callback === 'function') callback({success: false, error: error.message, status: error.status});
+    }
+  });
+  socket.on('acknowledgeMessageDelivery', async (data, callback) => {
+    try {
+      const result = await acknowledgeMessageDelivery({
+        userId: socket.context?.userId,
+        roomId: data?.roomId,
+        messageId: data?.messageId,
+        hiddenChatAccessToken: data?.hiddenChatAccessToken,
+      });
+      if (typeof callback === 'function') callback(result);
+    } catch (error) {
+      if (typeof callback === 'function') callback({success: false, error: error.message, status: error.status});
+    }
+  });
   socket.on('typing', data => { void handleTypingState(socket, data, true); });
   socket.on('stopTyping', data => { void handleTypingState(socket, data, false); });
   socket.on("markAsRead", (data) => handleMarkAsRead(socket, io, data));

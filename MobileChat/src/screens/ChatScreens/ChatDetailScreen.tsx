@@ -5,7 +5,7 @@ import {errorCodes as documentPickerErrorCodes, isErrorWithCode as isDocumentPic
 import Icon from "react-native-vector-icons/FontAwesome";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { launchCamera, launchImageLibrary, Asset } from 'react-native-image-picker';
-import { sendMessage, retryQueuedMessage, onReceiveMessage, getFileType, uploadFile, uploadFiles, markMessageAsRead, onMarkAsReadSuccess, onMessageRead, offMarkAsReadEvents, offMessageRead, offReceiveMessage, socket } from "../../utils/socket";
+import { sendMessage, retryQueuedMessage, onReceiveMessage, requestPendingMessages, getFileType, uploadFile, uploadFiles, markMessageAsRead, onMarkAsReadSuccess, onMessageRead, offMarkAsReadEvents, offMessageRead, offReceiveMessage, socket } from "../../utils/socket";
 import { useAuthStore } from "../../auth/store/login.store";
 import { useUnreadStore } from "../../store/unreadStore";
 import {TypingPresenceTimers} from '../../utils/typingPresence';
@@ -16,7 +16,7 @@ import Video from 'react-native-video';
 import Sound from 'react-native-sound';
 import ImageViewing from 'react-native-image-viewing';
 import MessageReadStatus from '../../components/MessageReadStatus';
-import {loadRoomMessages, saveRoomMessages} from '../../services/ChatAPI/offlineCache';
+import {loadRoomMessages, markLocalMessageRead, markLocalRoomRead, saveRoomMessages} from '../../services/ChatAPI/offlineCache';
 import {getOutboxMessages, subscribeOutbox} from '../../services/ChatAPI/outbox';
 import type {OutboxMessage} from '../../services/ChatAPI/outbox';
 import {uploadInChunks} from '../../utils/uploadInChunks';
@@ -116,6 +116,17 @@ function mergeMessages(existing: any[], incoming: any[]) {
     const rightTime = new Date(right.createdAt ?? right.timestamp ?? 0).getTime() || 0;
     return leftTime - rightTime || String(left._id ?? '').localeCompare(String(right._id ?? ''));
   });
+}
+
+function replyPreviewFor(message: any) {
+  if (!message?._id) return undefined;
+  return {
+    messageId: String(message._id),
+    userId: String(message.from || message.userId || ''),
+    content: String(message.content || '').slice(0, 300),
+    type: message.type || 'text',
+    fileName: message.fileMeta?.fileName,
+  };
 }
 
 function getMediaStyle(width: number, height: number) {
@@ -678,7 +689,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     }
   };
 
-  const mapHistoryMessages = useCallback((items: any[]) => items.map(msg => ({
+  const mapHistoryMessages = useCallback((items: any[], fromServer = false) => items.map(msg => ({
     _id: msg._id,
     from: msg.userId ?? msg.from,
     to: chatId,
@@ -692,6 +703,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     forwardedFrom: msg.forwardedFrom,
     reactions: msg.reactions ?? [],
     clientMessageId: msg.clientMessageId,
+    serverBacked: msg.serverBacked ?? fromServer,
     editedAt: msg.editedAt ?? null,
     deletedAt: msg.deletedAt ?? null,
     deletedBy: msg.deletedBy ?? null,
@@ -706,6 +718,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       const time = new Date(item.createdAt ?? item.timestamp ?? 0).getTime() || 0;
       const id = String(item._id);
       const current = latestMessageRef.current;
+      if (item.serverBacked === false) return;
       if (!current || time > current.time || (time === current.time && id.localeCompare(current.id) > 0)) {
         latestMessageRef.current = { id, time };
       }
@@ -718,7 +731,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   const replaceLatestMessageCursor = useCallback((items: any[]) => {
     let latest: {id: string; time: number} | null = null;
     items.forEach(item => {
-      if (!item?._id) return;
+      if (!item?._id || item.serverBacked === false) return;
       const time = new Date(item.createdAt ?? item.timestamp ?? 0).getTime() || 0;
       const id = String(item._id);
       if (!latest || time > latest.time || (time === latest.time && id.localeCompare(latest.id) > 0)) {
@@ -737,12 +750,13 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       for (let batch = 0; batch < 100; batch += 1) {
         const data = await LayLichSuTinNhan(chatId, 100, 1, { after: cursor });
         if (epoch !== messageEpochRef.current || !Array.isArray(data?.messages)) return;
-        const incoming = mapHistoryMessages(data.messages);
+        const incoming = mapHistoryMessages(data.messages, true);
         if (data.cursorReset) {
           replaceLatestMessageCursor(incoming);
           setHasMoreHistory(Boolean(data.hasMore));
           if (nearBottomRef.current) shouldScrollToEndRef.current = true;
-          setMessages(incoming);
+          const cached = auth?.user?.username ? mapHistoryMessages(loadRoomMessages(auth.user.username, chatId)) : [];
+          setMessages(mergeMessages(cached, incoming));
           break;
         }
         if (incoming.length) {
@@ -761,11 +775,12 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
           // Rebase from the latest server page rather than retrying that stale ID.
           const latestData = await LayLichSuTinNhan(chatId, 100, 1);
           if (epoch !== messageEpochRef.current || !Array.isArray(latestData?.messages)) return;
-          const latest = mapHistoryMessages(latestData.messages);
+          const latest = mapHistoryMessages(latestData.messages, true);
           replaceLatestMessageCursor(latest);
           setHasMoreHistory(Boolean(latestData.hasMore));
           if (nearBottomRef.current) shouldScrollToEndRef.current = true;
-          setMessages(latest);
+          const cached = auth?.user?.username ? mapHistoryMessages(loadRoomMessages(auth.user.username, chatId)) : [];
+          setMessages(mergeMessages(cached, latest));
         } catch (recoveryError) {
           console.warn('Không thể khôi phục đồng bộ hội thoại sau cursor 404', recoveryError);
         }
@@ -775,11 +790,11 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     } finally {
       if (syncingMessagesRef.current === epoch) syncingMessagesRef.current = null;
     }
-  }, [chatId, mapHistoryMessages, rememberLatestMessage, replaceLatestMessageCursor]);
+  }, [chatId, auth?.user?.username, mapHistoryMessages, rememberLatestMessage, replaceLatestMessageCursor]);
 
   const loadOlderMessages = async () => {
     const epoch = messageEpochRef.current;
-    const before = messages.find(item => item?._id)?._id;
+    const before = messages.find(item => item?._id && item.serverBacked !== false)?._id;
     if (!before || loadingOlderRef.current || !hasMoreHistory) return;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
@@ -787,7 +802,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     try {
       const data = await LayLichSuTinNhan(chatId, 25, 1, { before: String(before) });
       if (epoch !== messageEpochRef.current || !Array.isArray(data?.messages)) return;
-      const older = mapHistoryMessages(data.messages);
+      const older = mapHistoryMessages(data.messages, true);
       rememberLatestMessage(older);
       shouldScrollToEndRef.current = false;
       setMessages(previous => mergeMessages(previous, older));
@@ -807,17 +822,16 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     setHistoryError(false);
     setLoadingHistory(true);
     try {
-      // The offline message cache is capped at 100, so reload the full cached
-      // window and replace it with server history. Merging here would preserve
-      // messages removed from the server in a stale local cache.
       const data = await LayLichSuTinNhan(chatId, 100, 1);
       if (epoch !== messageEpochRef.current || !Array.isArray(data?.messages)) return;
-      const history = mapHistoryMessages(data.messages);
+      const history = mapHistoryMessages(data.messages, true);
+      const cached = auth?.user?.username ? mapHistoryMessages(loadRoomMessages(auth.user.username, chatId)) : [];
+      const merged = mergeMessages(cached, history);
       replaceLatestMessageCursor(history);
       messagesLoadedRef.current = true;
       serverHistoryLoadedRef.current = true;
       shouldScrollToEndRef.current = true;
-      setMessages(history);
+      setMessages(merged);
       setHasMoreHistory(Boolean(data.hasMore));
       setHistoryError(false);
       setOlderHistoryError(false);
@@ -829,7 +843,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       if (loadingLatestEpochRef.current === epoch) loadingLatestEpochRef.current = null;
       if (epoch === messageEpochRef.current) setLoadingHistory(false);
     }
-  }, [chatId, mapHistoryMessages, replaceLatestMessageCursor, syncMissedMessages]);
+  }, [chatId, auth?.user?.username, mapHistoryMessages, replaceLatestMessageCursor, syncMissedMessages]);
 
   useEffect(() => {
     const epoch = ++messageEpochRef.current;
@@ -849,6 +863,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     nearBottomRef.current = true;
 
     const cached = auth?.user?.username ? loadRoomMessages(auth.user.username, chatId) : [];
+    if (auth?.user?.username) markLocalRoomRead(auth.user.username, chatId);
     if (cached.length) {
       const cachedMessages = mapHistoryMessages(cached);
       rememberLatestMessage(cachedMessages);
@@ -860,7 +875,9 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     void loadLatestMessages(epoch);
 
     const currentSocket = socket;
-    const joinRoom = () => currentSocket?.emit('joinRoom', {roomId: chatId, hiddenChatAccessToken: getHiddenChatAccessToken() || undefined});
+    const joinRoom = () => currentSocket?.emit('joinRoom', {roomId: chatId, hiddenChatAccessToken: getHiddenChatAccessToken() || undefined}, (result: any) => {
+      if (result?.success) requestPendingMessages(chatId);
+    });
     const markRoomRead = () => {
       if (!currentSocket?.connected) return;
       markMessageAsRead(undefined, chatId);
@@ -909,6 +926,8 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   useFocusEffect(
     React.useCallback(() => {
       console.log("ChatDetail focused - setting up message refresh");
+      if (auth?.user?.username) markLocalRoomRead(auth.user.username, chatId);
+      resetUnreadCount(chatId);
 
       const messageHandler = (msg: any) => {
         if (!auth || !auth.user) return;
@@ -922,6 +941,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
           // Reset unread count trong store local
           if (msg.roomId === chatId && msg.from !== auth.user.username) {
             resetUnreadCount(chatId);
+            markLocalMessageRead(auth.user.username, chatId, String(msg._id || ''));
             markMessageAsRead(undefined, chatId);
           }
         }
@@ -929,6 +949,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
 
       // Đăng ký handler tạm thời khi focus
       onReceiveMessage(messageHandler);
+      requestPendingMessages(chatId);
       const currentSocket = socket;
       const currentUserId = String(auth?.user?.username || '');
       const typingHandler = (payload: any) => {
@@ -1144,6 +1165,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     }
     if (!textToSend && selectedFiles.length === 0) return false;
     const replyToId = replyTarget?._id ? String(replyTarget._id) : undefined;
+    const replyPreview = replyPreviewFor(replyTarget);
     sendingRef.current = true;
     setSending(true);
     let completed = true;
@@ -1153,7 +1175,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         try {
           const typedMentionUsernames = new Set(Array.from(textToSend.matchAll(/(?:^|\s)@([A-Za-z0-9_.-]+)/g), match => match[1]));
           const mentionUserIds = isGroupChat ? groupMembers.filter(member => typedMentionUsernames.has(member.username)).map(member => member.username) : [];
-          await sendMessage(chatId, textToSend, 'text', undefined, replyToId, undefined, undefined, mentionUserIds);
+          await sendMessage(chatId, textToSend, 'text', undefined, replyToId, undefined, undefined, mentionUserIds, replyPreview);
           setMessage('');
           setMentionQuery(null);
         } catch (error: any) {
@@ -1166,8 +1188,8 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         if (canGroupPhotos) {
           const unsentPhotos = await uploadInChunks(selectedFiles, 5, async batch => {
             const uploaded = batch.length === 1
-              ? await uploadFile(batch[0], chatId, replyToId)
-              : await uploadFiles(batch, chatId, replyToId);
+              ? await uploadFile(batch[0], chatId, replyToId, replyPreview)
+              : await uploadFiles(batch, chatId, replyToId, replyPreview);
             return Boolean(uploaded);
           });
           setSelectedFiles(unsentPhotos);
@@ -1178,7 +1200,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         } else {
           const failedFiles: typeof selectedFiles = [];
           for (const file of selectedFiles) {
-            const fileMeta = await uploadFile(file, chatId, replyToId);
+            const fileMeta = await uploadFile(file, chatId, replyToId, replyPreview);
             if (!fileMeta) failedFiles.push(file);
           }
           setSelectedFiles(failedFiles);
@@ -1207,7 +1229,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     setSending(true);
     try {
       const replyToId = replyTarget?._id ? String(replyTarget._id) : undefined;
-      await sendMessage(chatId, emoji, 'sticker', undefined, replyToId);
+      await sendMessage(chatId, emoji, 'sticker', undefined, replyToId, undefined, undefined, undefined, replyPreviewFor(replyTarget));
       setReplyTarget(null);
       setStickerTrayVisible(false);
     } catch (error: any) {
@@ -1224,7 +1246,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     setSending(true);
     try {
       const replyToId = replyTarget?._id ? String(replyTarget._id) : undefined;
-      await sendMessage(chatId, gifId, 'gif', undefined, replyToId);
+      await sendMessage(chatId, gifId, 'gif', undefined, replyToId, undefined, undefined, undefined, replyPreviewFor(replyTarget));
       setReplyTarget(null);
       setGifTrayVisible(false);
     } catch (error: any) {
@@ -1260,7 +1282,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       setSending(true);
       const location = await locationBridge.getCurrentLocation();
       const replyToId = replyTarget?._id ? String(replyTarget._id) : undefined;
-      await sendMessage(chatId, 'Vị trí đã chia sẻ', 'location', undefined, replyToId, location);
+      await sendMessage(chatId, 'Vị trí đã chia sẻ', 'location', undefined, replyToId, location, undefined, undefined, replyPreviewFor(replyTarget));
       setReplyTarget(null);
     } catch (error: any) {
       if (error?.code === 'E_LOCATION_UNAVAILABLE') {
@@ -1338,7 +1360,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         liveSessionId: sessionId,
         isLive: true,
         expiresAt,
-      });
+      }, undefined, undefined, replyPreviewFor(replyTarget));
       setLiveShareSession({sessionId, expiresAt});
       setReplyTarget(null);
     } catch (error: any) {
@@ -1689,7 +1711,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       const clip = await voiceRecorder.stopRecording();
       const voiceFile = {uri: clip.uri, name: clip.fileName, type: clip.type || 'audio/mp4', duration: clip.duration};
       const replyToId = replyTarget?._id ? String(replyTarget._id) : undefined;
-      const result = await uploadFile(voiceFile, chatId, replyToId);
+      const result = await uploadFile(voiceFile, chatId, replyToId, replyPreviewFor(replyTarget));
       if (!result) {
         setSelectedFiles(previous => [...previous, voiceFile]);
         Alert.alert('Chưa gửi được tin nhắn thoại', 'Bản ghi đã được giữ trong khung soạn. Chạm nút gửi để thử lại.');

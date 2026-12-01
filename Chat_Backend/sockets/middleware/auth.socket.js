@@ -12,6 +12,7 @@ export const socketAuthMiddleware = (socket, next) => {
     const decoded = jwt.verify(token, JWT_SECRET);
 
     socket.userId = decoded.id;
+    socket.data.userId = decoded.id;
     socket.context = {
       userId: decoded.id,
       token,

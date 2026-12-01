@@ -571,6 +571,10 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
             deletedFor: {$ne: userId},
             readBy: {$ne: userId},
             userId: {$ne: userId},
+            $or: [
+              {pendingDeliveryTo: {$exists: false}},
+              {pendingDeliveryTo: {$size: 0}},
+            ],
           },
         },
         {$group: {_id: '$roomId', count: {$sum: 1}}},

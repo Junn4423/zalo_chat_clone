@@ -21,13 +21,14 @@ import {
   onAllMessagesRead,
   onMessageRead,
   onReceiveMessage,
+  requestPendingMessages,
   cleanupAllSocketHandlers,
   onGroupCreated,
   handleOnlineUserEvents,
   joinChatRooms,
 } from "../../utils/socket";
 import constants from "../../contents/Api_URL";
-import {ConversationSnapshot, loadConversationSnapshot, saveConversationSnapshot} from "../../services/ChatAPI/offlineCache";
+import {ConversationSnapshot, addLocalUnreadMessage, countLocalUnreadMessages, loadConversationSnapshot, markLocalMessageRead, markLocalRoomRead, saveConversationSnapshot} from "../../services/ChatAPI/offlineCache";
 import {getVisibleCachedRoomIds} from "../../utils/chatRoomSync";
 import {getNotificationPreferences, subscribeNotificationPreferences} from "../../services/notificationPreferences";
 import {parseInviteLink} from "../../utils/friendInvite";
@@ -87,7 +88,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const [hiddenRoomIds, setHiddenRoomIds] = useState<string[]>([]);
   const [qrScannerVisible, setQrScannerVisible] = useState(false);
   const auth = useAuthStore(state => state.auth);
-  const { unreadCounts, setUnreadCount, resetUnreadCount } = useUnreadStore();
+  const { unreadCounts, setUnreadCount, incrementUnreadCount, resetUnreadCount } = useUnreadStore();
 
   const handleInviteScan = async (value: string) => {
     setQrScannerVisible(false);
@@ -128,6 +129,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const socketListRevisionRef = useRef(0);
   const roomListLoadedRef = useRef(false);
   const visibleRoomIdsRef = useRef<string[]>([]);
+  const localRoomPreviewsRef = useRef<Record<string, any>>({});
   const socketReconnectHandlerRef = useRef<(() => void) | null>(null);
   const notificationPreferencesRef = useRef(getNotificationPreferences(auth?.user?.username));
   const unreadRequestSequenceRef = useRef<Record<string, number>>({});
@@ -357,7 +359,14 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
         timestamp: room.lastMessage.timestamp || room.lastMessage.createdAt,
       } : null,
     }));
-    setGroupChats(groupsWithMsg);
+    setGroupChats(previous => groupsWithMsg.map(room => {
+      const cached = previous.find(item => String(item._id) === String(room._id));
+      const serverMessage = room.lastMessage;
+      const localMessage = localRoomPreviewsRef.current[String(room._id)] || cached?.lastMessage;
+      const serverTime = new Date(serverMessage?.timestamp || serverMessage?.createdAt || 0).getTime() || 0;
+      const localTime = new Date(localMessage?.timestamp || localMessage?.createdAt || 0).getTime() || 0;
+      return localMessage && localTime > serverTime ? {...room, lastMessage: localMessage} : room;
+    }));
 
     const msgMap: Record<string, any> = {};
     const roomIdMap: Record<string, string> = {};
@@ -387,7 +396,16 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       }];
     });
     setConversationUsers(chats);
-    setLastMessages(msgMap);
+    setLastMessages(previous => {
+      const merged = {...msgMap};
+      Object.entries(previous).forEach(([userId, localMessage]) => {
+        const serverMessage = merged[userId];
+        const serverTime = new Date(serverMessage?.timestamp || serverMessage?.createdAt || 0).getTime() || 0;
+        const localTime = new Date(localMessage?.timestamp || localMessage?.createdAt || 0).getTime() || 0;
+        if (localMessage && localTime > serverTime) merged[userId] = localMessage;
+      });
+      return merged;
+    });
     setRoomIds(roomIdMap);
     currentRoomIdsRef.current = {
       ...roomIdMap,
@@ -398,7 +416,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       ...Object.fromEntries(chats.map(room => [String(room.roomId), {title: room.tenNhanVien || room.userId, type: 'individual'}])),
     };
     for (const room of rooms) {
-      if (room._id) setUnreadCount(String(room._id), Number(room.unreadCount) || 0);
+      if (room._id) setUnreadCount(String(room._id), (Number(room.unreadCount) || 0) + countLocalUnreadMessages(String(auth?.user?.username || ''), String(room._id)));
     }
     if (socket) rooms.forEach(room => room._id && requestUnreadCount(String(room._id)));
     console.log("Loaded conversations:", {direct: chats.length, groups: groupsWithMsg.length});
@@ -485,7 +503,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       if (!roomId) return;
       const latestRequest = unreadRequestSequenceRef.current[roomId] || 0;
       if (data?.requestId != null && Number(data.requestId) !== latestRequest) return;
-      setUnreadCount(roomId, data.unreadCount);
+      setUnreadCount(roomId, (Number(data.unreadCount) || 0) + countLocalUnreadMessages(String(auth?.user?.username || ''), roomId));
     };
     onUnreadCountResponse(unreadHandler);
 
@@ -675,6 +693,40 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     const messageHandler = (msg: any) => {
       const messageRoomId = msg.roomId == null ? '' : String(msg.roomId);
       if (messageRoomId && hiddenRoomIdsRef.current.has(messageRoomId)) return;
+      const accountId = String(auth?.user?.username || '');
+      const messageId = String(msg?._id || '');
+      const senderId = String(msg?.from || msg?.userId || '');
+      const activeRoute = navigation.getCurrentRoute?.();
+      const isOpenConversation = activeRoute?.name === 'ChatDetail' && String(activeRoute.params?.chatId || '') === messageRoomId;
+      if (messageRoomId && messageId) {
+        const preview = {
+          _id: messageId,
+          roomId: messageRoomId,
+          content: msg.content,
+          type: msg.type,
+          userId: senderId,
+          fileMeta: msg.fileMeta,
+          location: msg.location,
+          timestamp: msg.createdAt || msg.timestamp || new Date().toISOString(),
+        };
+        localRoomPreviewsRef.current[messageRoomId] = preview;
+        const isGroupMessage = msg.roomType === 'group' || currentGroupIdsRef.current.has(messageRoomId);
+        if (!isGroupMessage) {
+          const recipients: string[] = Array.isArray(msg.to) ? msg.to.map((item: any) => String(item)) : [];
+          const directUserId = senderId !== accountId ? senderId : recipients.find((id: string) => id !== accountId);
+          if (directUserId) {
+            setLastMessages(previous => ({...previous, [directUserId]: preview}));
+          }
+        }
+      }
+      if (msg.serverBacked === false && accountId && messageRoomId && messageId && senderId && senderId !== accountId) {
+        if (isOpenConversation) {
+          markLocalMessageRead(accountId, messageRoomId, messageId);
+          resetUnreadCount(messageRoomId);
+        } else if (addLocalUnreadMessage(accountId, messageRoomId, messageId)) {
+          incrementUnreadCount(messageRoomId);
+        }
+      }
       console.log("=== Nhận tin nhắn mới ===", msg);
       noteSocketListMutation();
       
@@ -684,8 +736,6 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
         const isMuted = mutedRoomIdsRef.current.has(muteRoomId) && (!expiry || new Date(expiry).getTime() > Date.now());
         if (!isMuted) mutedRoomIdsRef.current.delete(muteRoomId);
         const preferences = notificationPreferencesRef.current;
-        const activeRoute = navigation.getCurrentRoute?.();
-        const isOpenConversation = activeRoute?.name === 'ChatDetail' && String(activeRoute.params?.chatId || '') === messageRoomId;
         if (!isMuted && preferences.enabled && !isOpenConversation) {
           console.log("Showing notification for message from:", msg.from);
           if (preferences.vibrationEnabled) Vibration.vibrate(200);
@@ -707,7 +757,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
           void NativeModules.MobileChatBubble?.showBubble?.(messageRoomId, title, preview, chatType).catch(() => undefined);
         }
 
-        if (msg.roomId && socket) {
+        if (msg.roomId && socket && msg.serverBacked !== false) {
           console.log("Requesting unread count for:", msg.roomId);
           requestUnreadCount(msg.roomId);
         }
@@ -809,6 +859,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     };
     
     onReceiveMessage(messageHandler);
+    requestPendingMessages();
 
     const messageUpdatedHandler = (message: any) => {
       const roomId = String(message?.roomId || '');

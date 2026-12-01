@@ -20,3 +20,13 @@ Copy-Item .env.example .env
 ```
 
 Set local database credentials and service URLs in `.env`, then start with `npm start`.
+
+## Build and install MobileChat on ADB
+
+From the project root on Windows, run:
+
+```powershell
+.\scripts\install-latest-release.ps1
+```
+
+The script builds `MobileChat/android/app` in release mode, detects every connected and authorized ADB device, installs the new APK with `adb install -r` (preserving app data), and prints the installed package version. Use `-DeviceSerial SERIAL` to target one specific device. If no device is available, it stops with a reconnect message.

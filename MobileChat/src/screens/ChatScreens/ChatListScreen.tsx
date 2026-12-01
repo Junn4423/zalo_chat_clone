@@ -1,5 +1,5 @@
 ﻿import React, { useEffect, useState, useRef } from "react";
-import { View, Text, FlatList, ScrollView, TouchableOpacity, Vibration, Image, Alert, NativeModules } from "react-native";
+import { AppState, View, Text, FlatList, ScrollView, TouchableOpacity, Vibration, Image, Alert, NativeModules } from "react-native";
 import Icon from 'react-native-vector-icons/FontAwesome';
 import { useFocusEffect } from "@react-navigation/native";
 import PushNotification from "react-native-push-notification";
@@ -18,6 +18,8 @@ import {
   onUnreadCountResponse,
   markMessageAsRead,
   onMarkAsReadSuccess,
+  onAllMessagesRead,
+  onMessageRead,
   onReceiveMessage,
   cleanupAllSocketHandlers,
   onGroupCreated,
@@ -112,6 +114,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const currentRoomIdsRef = useRef<Record<string, string>>({});
   const currentGroupIdsRef = useRef<Set<string>>(new Set());
   const bubbleRoomMetaRef = useRef<Record<string, {title: string; type: string}>>({});
+  const pendingBubbleRoomRef = useRef<{roomId: string; title: string; preview: string; chatType: string} | null>(null);
   const hiddenRoomIdsRef = useRef<Set<string>>(new Set());
   const mutedRoomIdsRef = useRef<Set<string>>(new Set());
   const muteExpiryRef = useRef<Record<string, string | null>>({});
@@ -127,6 +130,35 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const visibleRoomIdsRef = useRef<string[]>([]);
   const socketReconnectHandlerRef = useRef<(() => void) | null>(null);
   const notificationPreferencesRef = useRef(getNotificationPreferences(auth?.user?.username));
+  const unreadRequestSequenceRef = useRef<Record<string, number>>({});
+  const requestUnreadCount = (value: unknown) => {
+    const roomId = String(value || '');
+    if (!roomId) return;
+    const requestId = (unreadRequestSequenceRef.current[roomId] || 0) + 1;
+    unreadRequestSequenceRef.current[roomId] = requestId;
+    getUnreadCount(roomId, requestId);
+  };
+  const invalidateUnreadCount = (value: unknown) => {
+    const roomId = String(value || '');
+    if (!roomId) return;
+    unreadRequestSequenceRef.current[roomId] = (unreadRequestSequenceRef.current[roomId] || 0) + 1;
+  };
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      const pending = pendingBubbleRoomRef.current;
+      const bubbleModule = NativeModules.MobileChatBubble;
+      if (state !== 'active' || !pending || typeof bubbleModule?.showBubble !== 'function') return;
+      void bubbleModule.showBubble(pending.roomId, pending.title, pending.preview, pending.chatType).then((ready: boolean) => {
+        pendingBubbleRoomRef.current = null;
+        if (!ready) Alert.alert('Chưa bật được bong bóng chat', 'Hãy bật quyền bong bóng trong cài đặt thông báo của MobileChat rồi thử lại.');
+      }).catch(() => {
+        pendingBubbleRoomRef.current = null;
+        Alert.alert('Không bật được bong bóng chat', 'Vui lòng thử lại trong cài đặt thông báo của MobileChat.');
+      });
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     const accountId = String(auth?.user?.username || '');
@@ -178,7 +210,8 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     visibleRoomIdsRef.current = getVisibleCachedRoomIds(cachedRoomIds, cachedGroups, cachedHiddenRoomIds);
     mutedRoomIdsRef.current = new Set([...cachedGroups, ...cachedConversations].filter((room: any) => room.isMuted).map((room: any) => String(room._id || room.roomId)));
     muteExpiryRef.current = Object.fromEntries([...cachedGroups, ...cachedConversations].filter((room: any) => room.isMuted).map((room: any) => [String(room._id || room.roomId), room.mutedUntil || null]));
-    useUnreadStore.getState().replaceUnreadCounts(snapshot?.unreadCounts || {});
+    const cachedUnreadCounts = Object.fromEntries(Object.entries(snapshot?.unreadCounts || {}).filter(([roomId]) => !cachedHiddenSet.has(String(roomId))));
+    useUnreadStore.getState().replaceUnreadCounts(cachedUnreadCounts);
     setSnapshotOwner(username);
   }, [auth?.user?.username]);
 
@@ -367,7 +400,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     for (const room of rooms) {
       if (room._id) setUnreadCount(String(room._id), Number(room.unreadCount) || 0);
     }
-    if (socket) rooms.forEach(room => room._id && getUnreadCount(String(room._id)));
+    if (socket) rooms.forEach(room => room._id && requestUnreadCount(String(room._id)));
     console.log("Loaded conversations:", {direct: chats.length, groups: groupsWithMsg.length});
   };
 
@@ -448,16 +481,35 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     // Setup unread count handler
     const unreadHandler = (data: any) => {
       console.log("Cập nhật unread count:", data);
-      setUnreadCount(data.roomId, data.unreadCount);
+      const roomId = String(data?.roomId || '');
+      if (!roomId) return;
+      const latestRequest = unreadRequestSequenceRef.current[roomId] || 0;
+      if (data?.requestId != null && Number(data.requestId) !== latestRequest) return;
+      setUnreadCount(roomId, data.unreadCount);
     };
     onUnreadCountResponse(unreadHandler);
 
     // Setup mark as read handler
     const markReadHandler = (data: any) => {
       console.log("Đánh dấu đã đọc thành công:", data);
-      setUnreadCount(data.roomId, 0);
+      if (data?.roomId) {
+        invalidateUnreadCount(data.roomId);
+        setUnreadCount(String(data.roomId), 0);
+      }
     };
     onMarkAsReadSuccess(markReadHandler);
+
+    const allMessagesReadHandler = (data: any) => {
+      if (String(data?.readBy || '') !== String(auth?.user?.username || '') || !data?.roomId) return;
+      invalidateUnreadCount(data.roomId);
+      setUnreadCount(String(data.roomId), 0);
+    };
+    onAllMessagesRead(allMessagesReadHandler);
+
+    const messageReadHandler = (data: any) => {
+      if (String(data?.readBy || '') === String(auth?.user?.username || '') && data?.roomId) requestUnreadCount(data.roomId);
+    };
+    onMessageRead(messageReadHandler);
     
     // Setup online user handlers
     const onlineUsersHandler = (onlineUsernames: string[]) => {
@@ -657,7 +709,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
 
         if (msg.roomId && socket) {
           console.log("Requesting unread count for:", msg.roomId);
-          getUnreadCount(msg.roomId);
+          requestUnreadCount(msg.roomId);
         }
       }
       
@@ -750,7 +802,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
           
           // Cập nhật unread count
           if (socket) {
-            getUnreadCount(msg.roomId);
+            requestUnreadCount(msg.roomId);
           }
         }
       }
@@ -863,7 +915,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
         
         // Lấy số lượng tin nhắn chưa đọc
         if (socket && groupData._id) {
-          getUnreadCount(groupData._id);
+          requestUnreadCount(groupData._id);
         }
         
         // Nếu cần lastMessage, gọi API
@@ -1027,14 +1079,14 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
           // Reload cho user rooms
           Object.values(roomIds).forEach(roomId => {
             if (socket && roomId) {
-              getUnreadCount(roomId);
+              requestUnreadCount(roomId);
             }
           });
           
           // Reload cho groups
           groupChats.forEach(group => {
             if (socket && group._id) {
-              getUnreadCount(group._id);
+              requestUnreadCount(group._id);
             }
           });
         }
@@ -1208,12 +1260,14 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
             Alert.alert('Thiết bị chưa hỗ trợ', 'Bong bóng chat cần Android 10 trở lên.');
             return;
           }
+          pendingBubbleRoomRef.current = {roomId, title, preview, chatType};
           void bubbleModule.showBubble(roomId, title, preview, chatType).then((ready: boolean) => {
-            if (!ready) Alert.alert('Bật bong bóng chat', 'Android đang tắt quyền bong bóng cho ứng dụng. Mở cài đặt thông báo để bật.', [
-              {text: 'Để sau', style: 'cancel'},
-              {text: 'Mở cài đặt', onPress: () => bubbleModule.openBubbleSettings?.()},
-            ]);
-          }).catch(() => Alert.alert('Không bật được bong bóng chat', 'Thiết bị cần Android 10 trở lên và cho phép thông báo bong bóng.'));
+            if (!ready) bubbleModule.openBubbleSettings?.();
+            else pendingBubbleRoomRef.current = null;
+          }).catch(() => {
+            pendingBubbleRoomRef.current = null;
+            Alert.alert('Không bật được bong bóng chat', 'Thiết bị cần Android 10 trở lên và cho phép thông báo bong bóng.');
+          });
         }},
         {text: 'Hủy', style: 'cancel'},
       ]);

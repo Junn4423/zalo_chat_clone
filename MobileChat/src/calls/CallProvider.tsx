@@ -1,5 +1,5 @@
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
-import {Alert, Modal, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {AppState, Alert, Modal, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {mediaDevices, MediaStream, RTCIceCandidate, RTCPeerConnection, RTCSessionDescription, RTCView} from 'react-native-webrtc';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import {useAuthStore} from '../auth/store/login.store';
@@ -10,7 +10,7 @@ type Phase = 'incoming' | 'ringing' | 'connecting' | 'connected';
 type Participant = {id: string; name: string};
 type Call = {id: string; roomId: string; peer: string; video: boolean; group: boolean; joined: boolean; phase: Phase; peerOnline?: boolean; participants: Participant[]};
 type Signal = {
-  kind: 'invite' | 'accept' | 'decline' | 'busy' | 'end' | 'member-left' | 'offer' | 'answer' | 'candidate';
+  kind: 'invite' | 'accept' | 'decline' | 'busy' | 'end' | 'member-left' | 'offer' | 'answer' | 'candidate' | 'camera';
   callId: string; video?: boolean; group?: boolean; sdp?: any; candidate?: any; to?: string; participants?: Participant[];
 };
 type SignalEvent = {roomId: string; from: string; signal: Signal};
@@ -20,7 +20,14 @@ type StartCall = (roomId: string, peer: string, video: boolean, roomType: string
 const CallContext = createContext<StartCall>(() => {});
 export const useStartCall = () => useContext(CallContext);
 const iceServers = [{urls: 'stun:stun.l.google.com:19302'}];
-const callAudio = NativeModules.MobileChatCallAudio as {start: (mode: string) => void; stop: () => void} | undefined;
+const callAudio = NativeModules.MobileChatCallAudio as {
+  start: (mode: string) => void;
+  stop: () => void;
+  setSpeakerphone?: (enabled: boolean) => void;
+  showIncomingCall?: (callerName: string, video: boolean, useFullScreen: boolean) => void;
+  dismissIncomingCall?: () => void;
+} | undefined;
+const callKeepAlive = NativeModules.MobileChatCallKeepAlive as {start: () => Promise<boolean>; stop: () => void} | undefined;
 
 const normalizeParticipants = (items?: Participant[]) => {
   if (!Array.isArray(items)) return [];
@@ -38,12 +45,24 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   const [remoteStreams, setRemoteStreams] = useState<RemoteStream[]>([]);
   const [muted, setMuted] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(true);
+  const [speakerOn, setSpeakerOn] = useState(false);
+  const [remoteCameraEnabled, setRemoteCameraEnabled] = useState<Record<string, boolean>>({});
   const current = useRef<Call | null>(null);
   const peerConnections = useRef<Map<string, PeerState>>(new Map());
   const localRef = useRef<MediaStream | null>(null);
   const localPromise = useRef<Promise<MediaStream> | null>(null);
   const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    if (!auth?.token || !auth.user?.username) {
+      callKeepAlive?.stop();
+      return;
+    }
+    void callKeepAlive?.start().catch(error => console.warn('Unable to start background call presence', error));
+    return () => callKeepAlive?.stop();
+  }, [auth?.token, auth?.user?.username]);
 
   const update = useCallback((next: Call | null) => { current.current = next; if (mounted.current) setCall(next); }, []);
   const closePeer = useCallback((participantId: string) => {
@@ -60,6 +79,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   const release = useCallback(() => {
     current.current = null;
     callAudio?.stop();
+    callAudio?.dismissIncomingCall?.();
     if (timeout.current) clearTimeout(timeout.current);
     timeout.current = null;
     for (const peerId of Array.from(peerConnections.current.keys())) closePeer(peerId);
@@ -67,7 +87,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     localRef.current?.getTracks().forEach(track => track.stop());
     localRef.current = null;
     localPromise.current = null;
-    if (mounted.current) { setCall(null); setLocal(null); setRemoteStreams([]); setMuted(false); setCameraEnabled(true); }
+    if (mounted.current) { setCall(null); setLocal(null); setRemoteStreams([]); setMuted(false); setCameraEnabled(true); setSpeakerOn(false); setRemoteCameraEnabled({}); }
   }, [closePeer]);
   const emitSignal = useCallback((c: Call, payload: Omit<Signal, 'callId'>, callback?: (error: Error | null, result?: any) => void) => {
     if (!auth?.user?.username || !auth.token) return;
@@ -165,6 +185,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     const c = current.current;
     if (!c || c.phase !== 'incoming' || c.joined) return;
     callAudio?.stop();
+    callAudio?.dismissIncomingCall?.();
     const connecting: Call = {...c, phase: 'connecting', joined: true};
     update(connecting); expire(connecting);
     try {
@@ -258,10 +279,19 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           phase: 'incoming',
           participants,
         };
-        update(c); expire(c); callAudio?.start('incoming'); return;
+        update(c);
+        expire(c);
+        callAudio?.showIncomingCall?.(c.peer, c.video, AppState.currentState !== 'active');
+        callAudio?.start('incoming');
+        return;
       }
       if (!c || c.id !== data.callId || c.roomId !== roomId) return;
       if (data.to && data.to !== myId) return;
+
+      if (data.kind === 'camera') {
+        setRemoteCameraEnabled(previous => ({...previous, [from]: data.video !== false}));
+        return;
+      }
 
       if (data.kind === 'end') {
         release();
@@ -290,6 +320,10 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           update(next);
           if (next.joined) void negotiateWithParticipants(next, participants);
         } else if (data.kind === 'offer' && data.sdp) {
+          if (typeof data.sdp.sdp === 'string' && /(?:^|\r?\n)m=video [1-9]/.test(data.sdp.sdp) && !c.video) {
+            c = {...c, video: true};
+            update(c);
+          }
           const participant = normalizeParticipants(c.participants).find(item => item.id === from) || {id: from, name: from};
           const peer = await ensurePeer(c, participant);
           await peer.connection.setRemoteDescription(new RTCSessionDescription(data.sdp));
@@ -358,10 +392,57 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     localRef.current?.getAudioTracks().forEach(track => { track.enabled = !next; });
     setMuted(next);
   };
+  const toggleSpeaker = () => {
+    const next = !speakerOn;
+    callAudio?.setSpeakerphone?.(next);
+    setSpeakerOn(next);
+  };
+  const enableCameraDuringAudioCall = async () => {
+    const active = current.current;
+    const stream = localRef.current;
+    if (!active || !stream || active.video) return;
+    try {
+      if (Platform.OS === 'android') {
+        const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
+        if (result !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('Cần cấp quyền camera để bật hình trong cuộc gọi.');
+      }
+      const cameraStream = await mediaDevices.getUserMedia({audio: false, video: {facingMode: 'user'}});
+      const track = cameraStream.getVideoTracks()[0];
+      if (!track || current.current?.id !== active.id) {
+        cameraStream.getTracks().forEach(item => item.stop());
+        return;
+      }
+      stream.addTrack(track);
+      const upgraded = {...current.current!, video: true};
+      update(upgraded);
+      setLocal(stream);
+      setCameraEnabled(true);
+      emitSignal(upgraded, {kind: 'camera', video: true});
+
+      for (const [participantId, peer] of peerConnections.current.entries()) {
+        try {
+          peer.connection.addTrack(track, stream);
+          if (peer.connection.signalingState !== 'stable') continue;
+          const offer = await peer.connection.createOffer();
+          await peer.connection.setLocalDescription(offer);
+          if (current.current?.id === upgraded.id) emitSignal(upgraded, {kind: 'offer', to: participantId, sdp: offer});
+        } catch (error) {
+          console.warn('Unable to add camera to call with participant', participantId, error);
+        }
+      }
+    } catch (error: any) {
+      Alert.alert('Không bật được camera', error?.message || 'Hãy cấp quyền camera rồi thử lại.');
+    }
+  };
   const toggleCamera = () => {
+    if (!localRef.current?.getVideoTracks().length && !current.current?.video) {
+      void enableCameraDuringAudioCall();
+      return;
+    }
     const next = !cameraEnabled;
     localRef.current?.getVideoTracks().forEach(track => { track.enabled = next; });
     setCameraEnabled(next);
+    if (current.current) emitSignal(current.current, {kind: 'camera', video: next});
   };
   const switchCamera = () => {
     localRef.current?.getVideoTracks().forEach(track => (track as any)._switchCamera?.());
@@ -375,7 +456,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   const renderParticipantVideo = (participantId: string, name: string, group: boolean, groupSolo = false) => {
     const isSelf = participantId === auth?.user?.username;
     const stream = isSelf ? local : remoteStreams.find(item => item.id === participantId)?.stream;
-    const cameraOn = Boolean(stream && (!isSelf || cameraEnabled));
+    const hasVideoTrack = Boolean(stream?.getVideoTracks?.().some(track => track.readyState !== 'ended'));
+    const cameraOn = Boolean(stream && hasVideoTrack && (isSelf ? cameraEnabled : remoteCameraEnabled[participantId] !== false));
     return <View key={participantId} style={group ? groupSolo ? styles.groupSoloTile : styles.groupTile : styles.remoteTile}>
       {cameraOn && stream ? <RTCView streamURL={stream.toURL()} style={styles.remote} objectFit="cover" mirror={isSelf} /> :
         <View style={styles.participantPlaceholder}>
@@ -430,6 +512,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
             <TouchableOpacity accessibilityLabel="Nhận cuộc gọi" style={[styles.action, styles.accept]} onPress={accept}><Icon name="phone" size={25} color="#fff" /><Text style={styles.label}>Nhận</Text></TouchableOpacity>
           </> : <>
             {local && <TouchableOpacity accessibilityLabel={muted ? 'Bật micro' : 'Tắt micro'} style={[styles.action, styles.secondary]} onPress={toggleMute}><Icon name={muted ? 'microphone-slash' : 'microphone'} size={25} color="#fff" /><Text style={styles.label}>{muted ? 'Bật micro' : 'Tắt micro'}</Text></TouchableOpacity>}
+            {local && !call?.video && <TouchableOpacity accessibilityLabel={speakerOn ? 'Tắt loa ngoài' : 'Bật loa ngoài'} style={[styles.action, styles.secondary]} onPress={toggleSpeaker}><Icon name={speakerOn ? 'volume-up' : 'volume-off'} size={23} color="#fff" /><Text style={styles.label}>{speakerOn ? 'Tắt loa' : 'Mở loa'}</Text></TouchableOpacity>}
+            {local && !call?.video && <TouchableOpacity accessibilityLabel="Bật camera trong cuộc gọi thoại" style={[styles.action, styles.secondary]} onPress={toggleCamera}><Icon name="video-camera" size={23} color="#fff" /><Text style={styles.label}>Mở camera</Text></TouchableOpacity>}
             {local && call?.video && <TouchableOpacity accessibilityLabel={cameraEnabled ? 'Tắt camera' : 'Bật camera'} style={[styles.action, styles.secondary]} onPress={toggleCamera}><Icon name={cameraEnabled ? 'video-camera' : 'ban'} size={23} color="#fff" /><Text style={styles.label}>{cameraEnabled ? 'Tắt camera' : 'Bật camera'}</Text></TouchableOpacity>}
             {local && call?.video && <TouchableOpacity accessibilityLabel="Đổi camera" style={[styles.action, styles.secondary]} onPress={switchCamera}><Icon name="refresh" size={23} color="#fff" /><Text style={styles.label}>Đổi camera</Text></TouchableOpacity>}
             <TouchableOpacity accessibilityLabel="Kết thúc cuộc gọi" style={[styles.action, styles.end]} onPress={() => finish()}><Icon name="phone" size={25} color="#fff" /><Text style={styles.label}>Kết thúc</Text></TouchableOpacity>

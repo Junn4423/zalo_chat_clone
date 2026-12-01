@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -37,6 +39,29 @@ class AvatarImageModule(context: ReactApplicationContext) : ReactContextBaseJava
       val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
       decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         ?: throw IllegalArgumentException("Không giải mã được ảnh")
+
+      val orientation = try {
+        resolver.openInputStream(uri)?.use { stream ->
+          ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+      } catch (_: Exception) {
+        ExifInterface.ORIENTATION_NORMAL
+      }
+      val transform = Matrix()
+      when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f, 1f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> transform.setRotate(180f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> { transform.setRotate(180f); transform.postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_TRANSPOSE -> { transform.setRotate(90f); transform.postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_90 -> transform.setRotate(90f)
+        ExifInterface.ORIENTATION_TRANSVERSE -> { transform.setRotate(-90f); transform.postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(270f)
+      }
+      if (!transform.isIdentity) {
+        val oriented = Bitmap.createBitmap(decoded!!, 0, 0, decoded!!.width, decoded!!.height, transform, true)
+        decoded?.recycle()
+        decoded = oriented
+      }
 
       var edge = 768
       val targetBytes = min(maxBytes.toLong().coerceAtLeast(128 * 1024L), 512 * 1024L)

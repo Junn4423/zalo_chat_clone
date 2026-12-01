@@ -94,7 +94,7 @@ export const handleCallEvents = (socket, io) => {
   socket.on("webrtc-signal", async (data, ack) => {
     try {
       const signal = data?.signal;
-      const allowedKinds = new Set(['invite', 'accept', 'decline', 'busy', 'end', 'member-left', 'offer', 'answer', 'candidate']);
+      const allowedKinds = new Set(['invite', 'accept', 'decline', 'busy', 'end', 'member-left', 'offer', 'answer', 'candidate', 'camera']);
       if (!mongoose.Types.ObjectId.isValid(data?.roomId) || !signal || typeof signal !== 'object' ||
           typeof signal.callId !== 'string' || signal.callId.length < 8 || signal.callId.length > 100 ||
           !allowedKinds.has(signal.kind)) {
@@ -238,6 +238,16 @@ export const handleCallEvents = (socket, io) => {
             emitCallEventToUsers(io, roomId, senderId, {...signal, kind: 'member-left', participants: callParticipants(call)}, [...call.members.keys()]);
           }
         }
+        acknowledge({success: true});
+        return;
+      }
+
+      if (signal.kind === 'camera') {
+        if (!isMember) {
+          acknowledge({success: false, error: 'Báº¡n khÃ´ng thuá»™c cuá»™c gá»i nÃ y'});
+          return;
+        }
+        emitCallEventToUsers(io, roomId, senderId, signal, [...call.members.keys()]);
         acknowledge({success: true});
         return;
       }

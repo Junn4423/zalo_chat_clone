@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useEffect} from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { MainTabsParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/FontAwesome';
@@ -8,7 +8,8 @@ import {CallProvider} from '../calls/CallProvider';
 import DirectoryScreen from '../screens/Directory/DirectoryScreen';
 import CallsScreen from '../screens/Calls/CallsScreen';
 import {getFocusedRouteNameFromRoute} from '@react-navigation/native';
-import {StyleSheet, useWindowDimensions} from 'react-native';
+import {NativeModules, StyleSheet, useWindowDimensions} from 'react-native';
+import {useUnreadStore} from '../store/unreadStore';
 
 type MainTabsProps = {
   onLogout: () => void;
@@ -19,6 +20,11 @@ const Tab = createBottomTabNavigator<MainTabsParamList>();
 export default function MainTabs({ onLogout }: MainTabsProps) {
   const {width} = useWindowDimensions();
   const isTabletLayout = width >= 900;
+  const totalUnread = useUnreadStore(state => state.getTotalUnreadCount());
+  useEffect(() => {
+    NativeModules.MobileChatUnreadBadge?.setUnreadCount?.(totalUnread);
+  }, [totalUnread]);
+  useEffect(() => () => NativeModules.MobileChatUnreadBadge?.setUnreadCount?.(0), []);
   const tabBarStyle = isTabletLayout
     ? {
         width: 96,
@@ -44,6 +50,8 @@ export default function MainTabs({ onLogout }: MainTabsProps) {
         component={ChatStack}
         options={({ route }) => ({
           title: 'Tin nhắn',
+          tabBarBadge: totalUnread > 0 ? (totalUnread > 99 ? '99+' : totalUnread) : undefined,
+          tabBarBadgeStyle: {backgroundColor: '#e74747', color: '#fff'},
           tabBarIcon: ({ color, size }) => (
             <Icon name="comments" color={color} size={size} />
           ),

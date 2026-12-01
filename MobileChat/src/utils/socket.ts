@@ -363,12 +363,12 @@ export function onUnreadCountResponse(callback: (data: any) => void) {
 }
 
 // Lấy số lượng tin nhắn chưa đọc
-export function getUnreadCount(roomId: string) {
+export function getUnreadCount(roomId: string, requestId?: number) {
   if (!socket || !socket.connected) {
     console.warn("Socket chưa kết nối. Không thể lấy số tin nhắn chưa đọc.");
     return;
   }
-  socket.emit('getUnreadCount', {roomId, hiddenChatAccessToken: getHiddenChatAccessToken() || undefined});
+  socket.emit('getUnreadCount', {roomId, requestId, hiddenChatAccessToken: getHiddenChatAccessToken() || undefined});
 }
 
 // Lắng nghe tin nhắn mới được đọc bởi người khác (để cập nhật UI)

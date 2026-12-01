@@ -96,12 +96,10 @@ export const layAllNhanVien = async (userId) => {
     }).select('_id participants');
 
     const partnerMap = new Map();
-    const partnerByRoomId = new Map();
     userRooms.forEach(room => {
       const partnerId = room.participants.find(p => p !== currentUserId);
       if (partnerId) {
         partnerMap.set(partnerId, room._id);
-        partnerByRoomId.set(room._id.toString(), partnerId);
       }
     });
 
@@ -121,8 +119,9 @@ export const layAllNhanVien = async (userId) => {
     for (const msg of messages) {
       const roomId = msg._id.toString();
       const lastTime = msg.lastMessageTime;
-      const partnerId = partnerByRoomId.get(roomId);
-      if (partnerId) {
+      const entry = [...partnerMap.entries()].find(([_, rid]) => rid.toString() === roomId);
+      if (entry) {
+        const [partnerId] = entry;
         interactionMap.set(partnerId, lastTime);
       }
     }

@@ -3,36 +3,13 @@ import Room from '../models/Room.js';
 import User from '../models/User.js';
 import Friendship from '../models/Friendship.js';
 import ChatPreference from '../models/ChatPreference.js';
-import GroupInvite from '../models/GroupInvite.js';
 import mongoose from 'mongoose';
-import {createHash, randomBytes} from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const friendshipPairKey = (a, b) => JSON.stringify([String(a), String(b)].sort());
-const hashGroupInviteToken = token => createHash('sha256').update(token).digest('hex');
-
-export const validateGroupParticipantIds = ({memberIds, createdBy, acceptedPairKeys}) => {
-  const creatorId = typeof createdBy === 'string' ? createdBy.trim() : '';
-  if (!creatorId || !Array.isArray(memberIds) || memberIds.some(id => typeof id !== 'string' || !id.trim())) {
-    throw Object.assign(new Error('Danh sách thành viên không hợp lệ'), {status: 400});
-  }
-
-  const invitees = [...new Set(memberIds.map(id => id.trim()))].filter(id => id !== creatorId);
-  if (invitees.length < 2) {
-    throw Object.assign(new Error('Hãy chọn ít nhất hai người bạn đã kết bạn để tạo nhóm'), {status: 400});
-  }
-
-  const accepted = new Set(acceptedPairKeys || []);
-  if (invitees.some(id => !accepted.has(friendshipPairKey(creatorId, id)))) {
-    throw Object.assign(new Error('Chỉ có thể tạo nhóm với bạn bè đã kết bạn'), {status: 403});
-  }
-
-  return [...invitees, creatorId];
-};
 
 // Tạo phòng 1-1
 export const getOrCreateOneToOneRoomService = async (userId1, userId2) => {
@@ -73,26 +50,20 @@ export const getOrCreateOneToOneRoomService = async (userId1, userId2) => {
 
 export const createGroupService = async ({ tenNhom, thanhVien, groupImage }, createdBy) => {
   try {
-    if (typeof tenNhom !== 'string' || !tenNhom.trim() || !Array.isArray(thanhVien)) {
-      throw Object.assign(new Error('Tên nhóm và danh sách thành viên là bắt buộc'), {status: 400});
+
+    if (!tenNhom || !thanhVien || thanhVien.length === 0) {
+      throw new Error('Tên nhóm và danh sách thành viên là bắt buộc');
     }
 
-    const creatorId = typeof createdBy === 'string' ? createdBy.trim() : '';
-    const invitees = [...new Set(thanhVien.filter(id => typeof id === 'string').map(id => id.trim()).filter(Boolean))]
-      .filter(id => id !== creatorId);
-    const candidatePairKeys = invitees.map(id => friendshipPairKey(creatorId, id));
-    const [users, friendships] = await Promise.all([
-      User.find({lv001: {$in: invitees}}).select('lv001').lean(),
-      Friendship.find({pairKey: {$in: candidatePairKeys}, status: 'accepted'}).select('pairKey').lean(),
-    ]);
-    if (users.length !== invitees.length) {
-      throw Object.assign(new Error('Một hoặc nhiều thành viên không tồn tại'), {status: 404});
+    const users = await User.find({ lv001: { $in: thanhVien } });
+    if (users.length !== thanhVien.length) {
+      throw new Error('Một hoặc nhiều thành viên không tồn tại');
     }
-    const participants = validateGroupParticipantIds({
-      memberIds: invitees,
-      createdBy: creatorId,
-      acceptedPairKeys: friendships.map(friendship => friendship.pairKey),
-    });
+
+    // Kiểm tra xem người dùng có phải là một trong những người tham gia không
+    if (!thanhVien.includes(createdBy)) {
+      thanhVien.push(createdBy);
+    }
 
     let groupImagePath = null;
     if (groupImage) {
@@ -114,9 +85,9 @@ export const createGroupService = async ({ tenNhom, thanhVien, groupImage }, cre
 
     const room = new Room({
       name: tenNhom,
-      participants,
+      participants: thanhVien,
       type: 'group',
-      createdBy: creatorId,
+      createdBy,
       groupImage: groupImagePath,
       createdAt: new Date(),
     });
@@ -125,7 +96,7 @@ export const createGroupService = async ({ tenNhom, thanhVien, groupImage }, cre
     return room.toObject();
   } catch (error) {
     console.error(`Room Service: Error creating group ${tenNhom}`, { error: error.message });
-    throw Object.assign(new Error(`Lỗi tạo nhóm: ${error.message}`), {status: error.status || 500});
+    throw new Error(`Lỗi tạo nhóm: ${error.message}`);
   }
 }
 
@@ -188,50 +159,6 @@ export const addGroupMembersService = async ({roomId, userId, userIds, io}) => {
   }
   for (const id of addIds) io?.to(id).emit('groupCreated', room.toObject());
   return {room: room.toObject(), added: addIds};
-};
-
-export const createGroupInviteService = async ({roomId, userId}) => {
-  if (!mongoose.Types.ObjectId.isValid(roomId)) throw Object.assign(new Error('Phòng chat không hợp lệ'), {status: 400});
-  const room = await Room.findOne({_id: roomId, type: 'group', participants: userId, deletedAt: null}).select('_id name').lean();
-  if (!room) throw Object.assign(new Error('Không tìm thấy nhóm hoặc bạn không phải thành viên'), {status: 404});
-
-  const token = randomBytes(32).toString('base64url');
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-  await GroupInvite.updateMany({roomId: room._id, revokedAt: null}, {$set: {revokedAt: now}});
-  await GroupInvite.create({roomId: room._id, tokenHash: hashGroupInviteToken(token), createdBy: String(userId), expiresAt});
-  return {roomId: String(room._id), name: room.name, token, expiresAt};
-};
-
-export const joinGroupByInviteService = async ({token, userId, io}) => {
-  const normalizedToken = typeof token === 'string' ? token.trim() : '';
-  const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
-  if (!/^[A-Za-z0-9_-]{32,120}$/.test(normalizedToken) || !normalizedUserId) {
-    throw Object.assign(new Error('Liên kết mời không hợp lệ'), {status: 400});
-  }
-  const invite = await GroupInvite.findOne({tokenHash: hashGroupInviteToken(normalizedToken), revokedAt: null}).lean();
-  if (!invite) throw Object.assign(new Error('Liên kết mời không hợp lệ hoặc đã bị thu hồi'), {status: 404});
-  if (new Date(invite.expiresAt).getTime() <= Date.now()) throw Object.assign(new Error('Liên kết mời đã hết hạn'), {status: 410});
-
-  const [room, user] = await Promise.all([
-    Room.findOne({_id: invite.roomId, type: 'group', deletedAt: null}),
-    User.findOne({lv001: normalizedUserId}).select('lv001').lean(),
-  ]);
-  if (!room || !user) throw Object.assign(new Error('Không tìm thấy nhóm hoặc tài khoản'), {status: 404});
-  const alreadyMember = room.participants.some(id => String(id) === normalizedUserId);
-  if (!alreadyMember) {
-    room.participants.push(normalizedUserId);
-    await room.save();
-    const payload = {roomId: String(room._id), participants: room.participants.map(String), added: [normalizedUserId]};
-    io?.to(String(room._id)).emit('groupMembersUpdated', payload);
-    for (const socket of io?.sockets?.sockets?.values?.() || []) {
-      if (String(socket.userId || '') !== normalizedUserId) continue;
-      const hidden = await ChatPreference.exists({userId: normalizedUserId, roomId: room._id, hidden: true});
-      if (!hidden) socket.join(String(room._id));
-    }
-    io?.to(normalizedUserId).emit('groupCreated', room.toObject());
-  }
-  return {roomId: String(room._id), name: room.name, groupImage: room.groupImage || null, type: room.type, joined: !alreadyMember};
 };
 
 export const removeGroupMemberService = async ({roomId, userId, memberId, io}) => {

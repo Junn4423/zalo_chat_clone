@@ -12,7 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Gửi tin nhắn đến phòng
-async function handleSendMessageTo(socket, io, { roomId, message, type = "text", fileMeta, location, poll, mentions, replyToId, clientMessageId, hiddenChatAccessToken }, callback) {
+async function handleSendMessageTo(socket, io, { roomId, message, type = "text", fileMeta, location, poll, replyToId, clientMessageId, hiddenChatAccessToken }, callback) {
   try {
     const context = socket.context;
     if (!context?.userId) {
@@ -39,7 +39,6 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
           createdAt: existing.timestamp,
           fileMeta: existing.fileMeta || null,
           location: existing.location || null,
-          mentions: existing.mentions || [],
           replyTo: existing.replyTo || null,
           clientMessageId: idempotencyKey,
           lastMessage: {content: existing.content, type: existing.type, createdAt: existing.timestamp},
@@ -54,7 +53,6 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
       content: sanitizeMessageContent(message),
       type,
       ...(type === 'poll' ? {poll} : {}),
-      mentions,
       replyTo: await createReplyPreview(roomId, replyToId),
       ...(idempotencyKey ? {clientMessageId: idempotencyKey} : {}),
     };
@@ -107,7 +105,6 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
         fileMeta: savedMessage.fileMeta || null,
         location: savedMessage.location || null,
         poll: savedMessage.poll || null,
-        mentions: savedMessage.mentions || [],
         replyTo: savedMessage.replyTo || null,
         clientMessageId: savedMessage.clientMessageId || undefined,
         lastMessage: {
@@ -153,6 +150,7 @@ async function handleMarkAsRead(socket, io, { messageId, roomId, hiddenChatAcces
       // Đánh dấu một tin nhắn cụ thể
       const message = await markMessageAsRead(messageId, context.userId);
       io.to(roomId).emit("messageRead", {
+        roomId,
         messageId,
         readBy: context.userId,
         timestamp: new Date()
@@ -223,7 +221,7 @@ async function handleUpdateMessageStatus(socket, io, { messageId, roomId, status
 }
 
 // Lấy số lượng tin nhắn chưa đọc
-async function handleGetUnreadCount(socket, io, { roomId, hiddenChatAccessToken }) {
+async function handleGetUnreadCount(socket, io, { roomId, requestId, hiddenChatAccessToken }) {
   try {
     const context = socket.context;
     if (!context?.userId) {
@@ -240,6 +238,7 @@ async function handleGetUnreadCount(socket, io, { roomId, hiddenChatAccessToken 
     const unreadCount = await getUnreadMessagesCount(roomId, context.userId);
     socket.emit("unreadCountResponse", {
       roomId,
+      requestId: Number.isSafeInteger(Number(requestId)) ? Number(requestId) : undefined,
       unreadCount,
       userId: context.userId
     });

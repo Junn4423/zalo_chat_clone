@@ -25,6 +25,8 @@ class MainApplication : Application(), ReactApplication {
               add(CallAudioPackage())
               add(ChatBubblePackage())
               add(AvatarImagePackage())
+              add(UnreadBadgePackage())
+              add(CallKeepAlivePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

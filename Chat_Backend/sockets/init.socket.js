@@ -15,7 +15,7 @@ const IP = process.env.SERVER_IP || "localhost";
 export const initSocket = (server) => {
   const io = new Server(server, {
     cors: {
-      origin: ["https://login.sof.com.vn", "http://localhost", "http://127.0.0.1"],
+      origin: ["https://login.sof.com.vn", "http://192.168.1.82", "http://localhost", "http://127.0.0.1"],
       methods: ["GET", "POST"],
     },
     maxHttpBufferSize: 500 * 1024 * 1024,

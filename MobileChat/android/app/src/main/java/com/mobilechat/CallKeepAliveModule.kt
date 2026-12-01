@@ -7,13 +7,18 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 
 class CallKeepAliveModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName(): String = "MobileChatCallKeepAlive"
 
   @ReactMethod
-  fun start(promise: Promise) {
+  fun start(token: String, userId: String, sessionJson: String, promise: Promise) {
     val intent = Intent(reactApplicationContext, CallKeepAliveService::class.java).setAction(CallKeepAliveService.ACTION_START)
+      .putExtra("token", token)
+      .putExtra("user_id", userId)
+      .putExtra("session_json", sessionJson)
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ContextCompat.startForegroundService(reactApplicationContext, intent)
       else reactApplicationContext.startService(intent)
@@ -26,6 +31,62 @@ class CallKeepAliveModule(context: ReactApplicationContext) : ReactContextBaseJa
   @ReactMethod
   fun stop() {
     val intent = Intent(reactApplicationContext, CallKeepAliveService::class.java).setAction(CallKeepAliveService.ACTION_STOP)
+    CallSessionVault.clear(reactApplicationContext)
     try { reactApplicationContext.startService(intent) } catch (_: Exception) { reactApplicationContext.stopService(intent) }
+  }
+
+  @ReactMethod
+  fun setAppActive(active: Boolean) {
+    reactApplicationContext.getSharedPreferences("mobilechat_call_session", android.content.Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean("app_active", active)
+      .putLong("app_active_at", System.currentTimeMillis())
+      .apply()
+    val intent = Intent(reactApplicationContext, CallKeepAliveService::class.java)
+      .setAction(CallKeepAliveService.ACTION_APP_STATE)
+      .putExtra(CallKeepAliveService.EXTRA_APP_ACTIVE, active)
+    try {
+      reactApplicationContext.startService(intent)
+    } catch (_: Exception) { }
+  }
+
+  @ReactMethod
+  fun consumePendingIncomingCall(promise: Promise) {
+    val prefs = reactApplicationContext.getSharedPreferences("mobilechat_call_session", android.content.Context.MODE_PRIVATE)
+    val pending = prefs.getString("pending_invite", null)
+    prefs.edit().remove("pending_invite").apply()
+    promise.resolve(pending)
+  }
+
+  @ReactMethod
+  fun getSession(promise: Promise) {
+    promise.resolve(CallSessionVault.read(reactApplicationContext)?.optString("sessionJson"))
+  }
+
+  @ReactMethod
+  fun shouldRestoreCallSession(promise: Promise) {
+    val currentIntent = reactApplicationContext.currentActivity?.intent
+    val shouldRestore = currentIntent?.getBooleanExtra(CallKeepAliveService.EXTRA_PENDING_CALL, false) ?: false
+    if (shouldRestore) currentIntent?.putExtra(CallKeepAliveService.EXTRA_PENDING_CALL, false)
+    promise.resolve(shouldRestore)
+  }
+
+  @ReactMethod
+  fun getFirebaseToken(promise: Promise) {
+    if (FirebaseApp.getApps(reactApplicationContext).isEmpty()) {
+      promise.resolve(null)
+      return
+    }
+    FirebaseMessaging.getInstance().token
+      .addOnSuccessListener { token -> promise.resolve(token) }
+      .addOnFailureListener { error -> promise.reject("FCM_TOKEN_FAILED", error.message, error) }
+  }
+
+  @ReactMethod
+  fun dismissIncomingCall(callId: String) {
+    val intent = Intent(reactApplicationContext, CallKeepAliveService::class.java)
+      .setAction(CallKeepAliveService.ACTION_DISMISS_CALL)
+      .putExtra(CallKeepAliveService.EXTRA_CALL_ID, callId)
+    try { ContextCompat.startForegroundService(reactApplicationContext, intent) } catch (_: Exception) { }
   }
 }

@@ -20,6 +20,7 @@ import {
 } from '../controllers/user.controller.js';
 import { protect } from '../../middleware/auth.middleware.js';
 import multer from 'multer';
+import {registerPushToken, unregisterPushToken} from '../controllers/push.controller.js';
 
 const avatarUpload = multer({storage: multer.memoryStorage(), limits: {fileSize: 1024 * 1024}});
 
@@ -38,6 +39,8 @@ router.post('/hidden-chat/cancel', protect, cancelHiddenChats);
 router.get('/nhan-vien', protect, getNhanVien);
 router.post('/nhan-vien-id', protect, getNhanVienId);
 router.post('/avatar', protect, avatarUpload.single('image'), updateUserAvatar);
+router.post('/push-token', protect, registerPushToken);
+router.delete('/push-token', protect, unregisterPushToken);
 
 // Online status management routes
 router.get('/online', protect, getOnlineUsersList);

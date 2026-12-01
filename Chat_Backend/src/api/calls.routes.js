@@ -5,8 +5,14 @@ import User from '../../models/User.js';
 import ChatPreference from '../../models/ChatPreference.js';
 import {protect} from '../../middleware/auth.middleware.js';
 import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
+import {getPendingCallInvites} from '../../sockets/handlers/callWebRTC.socket.js';
 
 const router = express.Router();
+
+router.get('/pending', protect, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({success: true, invites: getPendingCallInvites(req.userId)});
+});
 
 router.get('/history', protect, async (req, res) => {
   try {

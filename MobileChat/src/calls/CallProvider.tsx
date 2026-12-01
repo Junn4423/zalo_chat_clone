@@ -5,6 +5,7 @@ import Icon from 'react-native-vector-icons/FontAwesome';
 import {useAuthStore} from '../auth/store/login.store';
 import {connectSocket} from '../utils/socket';
 import {getHiddenChatAccessToken} from '../services/hiddenChatAccess';
+import constants from '../contents/Api_URL';
 
 type Phase = 'incoming' | 'ringing' | 'connecting' | 'connected';
 type Participant = {id: string; name: string};
@@ -27,7 +28,16 @@ const callAudio = NativeModules.MobileChatCallAudio as {
   showIncomingCall?: (callerName: string, video: boolean, useFullScreen: boolean) => void;
   dismissIncomingCall?: () => void;
 } | undefined;
-const callKeepAlive = NativeModules.MobileChatCallKeepAlive as {start: () => Promise<boolean>; stop: () => void} | undefined;
+const callKeepAlive = NativeModules.MobileChatCallKeepAlive as {
+  start: (token: string, userId: string, sessionJson: string) => Promise<boolean>;
+  stop: () => void;
+  setAppActive: (active: boolean) => void;
+  consumePendingIncomingCall: () => Promise<string | null>;
+  getSession: () => Promise<string | null>;
+  shouldRestoreCallSession: () => Promise<boolean>;
+  dismissIncomingCall: (callId: string) => void;
+  getFirebaseToken: () => Promise<string | null>;
+} | undefined;
 
 const normalizeParticipants = (items?: Participant[]) => {
   if (!Array.isArray(items)) return [];
@@ -53,16 +63,6 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   const localPromise = useRef<Promise<MediaStream> | null>(null);
   const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    if (!auth?.token || !auth.user?.username) {
-      callKeepAlive?.stop();
-      return;
-    }
-    void callKeepAlive?.start().catch(error => console.warn('Unable to start background call presence', error));
-    return () => callKeepAlive?.stop();
-  }, [auth?.token, auth?.user?.username]);
 
   const update = useCallback((next: Call | null) => { current.current = next; if (mounted.current) setCall(next); }, []);
   const closePeer = useCallback((participantId: string) => {
@@ -111,6 +111,105 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       }
     }, 45000);
   }, [finish]);
+  const handleIncomingInvite = useCallback(({roomId, from, signal: data}: SignalEvent) => {
+    if (!data?.callId || from === auth?.user?.username) return;
+    const existing = current.current;
+    if (existing) {
+      if (existing.id !== data.callId) {
+        emitSignal({...existing, id: data.callId, roomId, group: !!data.group}, {kind: 'busy', to: from});
+      }
+      callKeepAlive?.dismissIncomingCall(data.callId);
+      return;
+    }
+    const participants = normalizeParticipants(data.participants);
+    const incoming: Call = {
+      id: data.callId,
+      roomId,
+      peer: participants.find(item => item.id === from)?.name || from,
+      video: !!data.video,
+      group: !!data.group,
+      joined: false,
+      phase: 'incoming',
+      participants,
+    };
+    update(incoming);
+    expire(incoming);
+    callAudio?.showIncomingCall?.(incoming.peer, incoming.video, AppState.currentState !== 'active');
+    callAudio?.start('incoming');
+    callKeepAlive?.dismissIncomingCall(incoming.id);
+  }, [auth?.user?.username, emitSignal, expire, update]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    if (!auth?.token || !auth.user?.username) return;
+    let active = true;
+    const startPresence = async () => {
+      try {
+        if (Platform.Version >= 33) {
+          const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+          if (!(await PermissionsAndroid.check(permission))) await PermissionsAndroid.request(permission);
+        }
+        if (!active) return;
+        await callKeepAlive?.start(auth.token, auth.user.username, JSON.stringify(auth));
+        const firebaseToken = await callKeepAlive?.getFirebaseToken();
+        if (active && firebaseToken) {
+          void fetch(constants.API_URLS.PUSH_TOKEN, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}`},
+            body: JSON.stringify({token: firebaseToken, platform: 'android'}),
+          }).catch(error => console.warn('Unable to register background call notifications', error));
+        }
+        callKeepAlive?.setAppActive(AppState.currentState === 'active');
+      } catch (error) {
+        console.warn('Unable to start background call presence', error);
+      }
+    };
+    const consumePending = async () => {
+      try {
+        const json = await callKeepAlive?.consumePendingIncomingCall();
+        if (active && json) handleIncomingInvite(JSON.parse(json) as SignalEvent);
+      } catch (error) {
+        console.warn('Unable to resume incoming call notification', error);
+      }
+    };
+    const appStateSubscription = AppState.addEventListener('change', state => {
+      callKeepAlive?.setAppActive(state === 'active');
+      if (state === 'active') void consumePending();
+    });
+    void startPresence();
+    if (AppState.currentState === 'active') void consumePending();
+    return () => {
+      active = false;
+      appStateSubscription.remove();
+      void callKeepAlive?.getFirebaseToken().then(firebaseToken => {
+        if (!firebaseToken) return;
+        return fetch(constants.API_URLS.PUSH_TOKEN, {
+          method: 'DELETE',
+          headers: {'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}`},
+          body: JSON.stringify({token: firebaseToken}),
+        });
+      }).catch(() => undefined);
+      callKeepAlive?.stop();
+    };
+  }, [auth?.token, auth?.user?.username, handleIncomingInvite]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || auth?.token || !callKeepAlive) return;
+    let active = true;
+    void callKeepAlive.shouldRestoreCallSession().then(async shouldRestore => {
+      if (!active || !shouldRestore) return;
+      const sessionJson = await callKeepAlive.getSession();
+      if (!active || !sessionJson) return;
+      try {
+        const session = JSON.parse(sessionJson);
+        if (session?.token && session?.user?.username) useAuthStore.getState().loginSuccess(session, false);
+      } catch (error) {
+        console.warn('Unable to restore call session', error);
+      }
+    }).catch(error => console.warn('Unable to inspect incoming call session', error));
+    return () => { active = false; };
+  }, [auth?.token]);
+
   const requestMedia = useCallback(async (video: boolean) => {
     if (Platform.OS === 'android') {
       const audio = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
@@ -264,25 +363,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       let c = current.current;
 
       if (data.kind === 'invite') {
-        if (c) {
-          if (c.id !== data.callId) emitSignal({...c, id: data.callId, roomId, group: !!data.group}, {kind: 'busy', to: from});
-          return;
-        }
-        const participants = normalizeParticipants(data.participants);
-        c = {
-          id: data.callId,
-          roomId,
-          peer: participants.find(item => item.id === from)?.name || from,
-          video: !!data.video,
-          group: !!data.group,
-          joined: false,
-          phase: 'incoming',
-          participants,
-        };
-        update(c);
-        expire(c);
-        callAudio?.showIncomingCall?.(c.peer, c.video, AppState.currentState !== 'active');
-        callAudio?.start('incoming');
+        handleIncomingInvite({roomId, from, signal: data});
         return;
       }
       if (!c || c.id !== data.callId || c.roomId !== roomId) return;
@@ -385,7 +466,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       mounted.current = false; s.off('webrtc-signal', handle); s.off('call:timeout', onCallTimeout); s.off('call:error', onCallError);
       s.off('hiddenChatAccessExpired', onHiddenRoomAccessEnded); s.off('hiddenChatAccessRevoked', onHiddenRoomAccessEnded); s.off('disconnect', disconnect); release();
     };
-  }, [auth?.token, auth?.user?.id, auth?.user?.username, closePeer, emitSignal, ensurePeer, expire, flushCandidates, negotiateWithParticipants, release, update]);
+  }, [auth?.token, auth?.user?.id, auth?.user?.username, closePeer, emitSignal, ensurePeer, expire, flushCandidates, handleIncomingInvite, negotiateWithParticipants, release, update]);
 
   const toggleMute = () => {
     const next = !muted;

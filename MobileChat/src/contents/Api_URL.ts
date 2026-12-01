@@ -11,6 +11,7 @@ const constants = {
   API_URLS: {
     AUTH_LOGIN: `${HTTP}/auth/login`,
     AUTH_LOGOUT: `${HTTP}/auth/logout`,
+    PUSH_TOKEN: `${HTTP}/user/push-token`,
     STORAGE_INFO: `${HTTP}/meta/storage`,
     UPLOAD: `${HTTP}/chat/upload`,
     LOGIN: 'login.sof.vn/index.php',

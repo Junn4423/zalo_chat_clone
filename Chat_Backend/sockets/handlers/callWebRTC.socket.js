@@ -5,10 +5,32 @@ import ChatPreference from '../../models/ChatPreference.js';
 import mongoose from 'mongoose';
 import { assertCanContactInRoom } from '../../services/contact-policy.service.js';
 import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
+import {sendIncomingCallPush} from '../../services/pushNotification.service.js';
 
 // Active WebRTC calls are intentionally process-local. A backend restart drops
 // signaling state, while chat history and the room membership remain durable.
 const activeCalls = new Map();
+
+// Expose only active, still-pending invitations to the authenticated Android
+// foreground service. This is the fallback for calls when the RN JS runtime is
+// suspended after the user dismisses the app task.
+export const getPendingCallInvites = userId => {
+  const id = String(userId || '');
+  if (!id) return [];
+  const now = Date.now();
+  return Array.from(activeCalls.values())
+    .filter(call => call.invited.has(id) && now - Number(call.invitedAt.get(id) || call.createdAt) <= 45_000)
+    .map(call => ({
+      roomId: call.roomId,
+      from: call.owner,
+      signal: {
+        ...call.inviteSignal,
+        callId: call.callId,
+        group: call.group,
+        participants: callParticipants(call),
+      },
+    }));
+};
 
 const callParticipants = call => Array.from(call.members, ([id, name]) => ({id, name}));
 const emitCallEventToUsers = (io, roomId, from, signal, userIds) => {
@@ -140,6 +162,8 @@ export const handleCallEvents = (socket, io) => {
             group: room.type === 'group',
             members: new Map([[senderId, caller?.name || caller?.lv001 || 'Người gọi']]),
             invited: new Set(),
+            invitedAt: new Map(),
+            inviteSignal: {...signal},
             createdAt: Date.now(),
           };
           activeCalls.set(roomId, call);
@@ -165,9 +189,13 @@ export const handleCallEvents = (socket, io) => {
         // an invite to that account when one of its sessions has unlocked the room.
         const inviteeIds = inviteCandidates.filter(id => !hiddenUserIds.has(id) || joinedRoomUsers.has(id));
         call.invited = new Set(inviteeIds.filter(id => !call.members.has(id)));
+        call.invitedAt = new Map(Array.from(call.invited, id => [id, Date.now()]));
         const inviteSignal = {...signal, group: call.group, participants: callParticipants(call)};
+        call.inviteSignal = {...signal};
         emitCallEventToUsers(io, roomId, senderId, inviteSignal, inviteeIds);
         const connectedUserIds = new Set(connectedSockets.map(peer => String(peer.userId)).filter(Boolean));
+        void sendIncomingCallPush({userIds: inviteeIds, roomId, from: senderId, signal: inviteSignal})
+          .catch(error => console.error('[Push] Cannot dispatch incoming call', error?.message || 'unknown error'));
         const peerOnline = inviteeIds.some(id => connectedUserIds.has(id));
         acknowledge({success: true, peerOnline, participants: callParticipants(call)});
         return;
@@ -179,7 +207,11 @@ export const handleCallEvents = (socket, io) => {
       }
 
       const isMember = call.members.has(senderId);
-      const isInvited = call.invited.has(senderId);
+      const isInvited = call.invited.has(senderId) && Date.now() - Number(call.invitedAt.get(senderId) || call.createdAt) <= 45_000;
+      if (call.invited.has(senderId) && !isInvited) {
+        call.invited.delete(senderId);
+        call.invitedAt.delete(senderId);
+      }
 
       if (signal.kind === 'accept') {
         if (!isInvited && !isMember) {
@@ -190,6 +222,7 @@ export const handleCallEvents = (socket, io) => {
           const user = await User.findOne({lv001: senderId}).select('name lv001').lean();
           call.members.set(senderId, user?.name || user?.lv001 || 'Thành viên');
           call.invited.delete(senderId);
+          call.invitedAt.delete(senderId);
         }
         if (isInvited) await acceptCallService({roomId, userId: senderId, callId: call.recordId});
         const accepted = {...signal, participants: callParticipants(call)};
@@ -204,6 +237,7 @@ export const handleCallEvents = (socket, io) => {
           return;
         }
         call.invited.delete(senderId);
+        call.invitedAt.delete(senderId);
         const event = {...signal, to: call.owner};
         emitCallEventToUsers(io, roomId, senderId, event, [call.owner]);
         if (!call.group || (call.invited.size === 0 && call.members.size === 1)) {
@@ -221,6 +255,7 @@ export const handleCallEvents = (socket, io) => {
           return;
         }
         call.invited.delete(senderId);
+        call.invitedAt.delete(senderId);
         if (senderId === call.owner) {
           await endCallService({roomId, userId: senderId, reason: signal.reason || 'ended', io, callId: call.recordId});
           emitCallEventToUsers(io, roomId, senderId, {...signal, endedBy: senderId}, [...call.members.keys(), ...call.invited]);
@@ -281,7 +316,8 @@ export const handleCallEvents = (socket, io) => {
     if (anotherSession) return;
 
     for (const call of Array.from(activeCalls.values())) {
-      call.invited.delete(userId);
+      // Keep unanswered invites available to the Android foreground service
+      // after task dismissal disconnects the Socket.IO client.
       if (call.owner === userId) {
         try { await endCallService({roomId: call.roomId, userId, reason: 'disconnect', io, callId: call.recordId}); }
         catch (error) { console.error('[Call] Could not persist disconnected call', error?.message); }

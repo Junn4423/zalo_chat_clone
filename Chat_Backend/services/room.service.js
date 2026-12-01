@@ -9,6 +9,7 @@ import path from 'path';
 import {createHash, randomBytes} from 'node:crypto';
 import { fileURLToPath } from 'url';
 import GroupInvite from '../models/GroupInvite.js';
+import {ensureCompanyGroupForUser} from './companyGroup.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -482,6 +483,13 @@ export const setRoomPinService = async ({roomId, userId, pinned, io}) => {
 export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
   try {
     if (!userId) throw new Error("userId là bắt buộc");
+    if (!hiddenOnly) {
+      try {
+        await ensureCompanyGroupForUser(userId);
+      } catch (error) {
+        console.warn('Room Service: could not refresh the default company group', {error: error.message});
+      }
+    }
     const hiddenRoomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
     const rooms = await Room.aggregate([
       {

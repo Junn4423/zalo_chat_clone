@@ -37,7 +37,7 @@ export const getPendingCallInvites = async userId => {
   const userIds = [...new Set(calls.flatMap(call => [
     String(call.caller), ...(call.activeMemberIds || []).map(String),
   ]))];
-  const users = await User.find({lv001: {$in: userIds}}).select('lv001 name').lean();
+  const users = await User.find({lv001: {$in: userIds}}).select('lv001 name avatar').lean();
   const userById = new Map(users.map(user => [String(user.lv001), user]));
 
   return calls.flatMap(call => {
@@ -65,7 +65,7 @@ const restoreActiveCall = async (roomId, requestedCallId) => {
     : [persisted.caller]).map(String))];
   const invitedUsers = (persisted.invitedUsers || []).map(String);
   const users = await User.find({lv001: {$in: [...memberIds, ...invitedUsers]}})
-    .select('lv001 name')
+    .select('lv001 name avatar')
     .lean();
   const userById = new Map(users.map(user => [String(user.lv001), user]));
   const inviteExpiresAt = persisted.inviteExpiresAt ? new Date(persisted.inviteExpiresAt).getTime() : 0;
@@ -76,6 +76,8 @@ const restoreActiveCall = async (roomId, requestedCallId) => {
     owner: String(persisted.caller),
     group: Boolean(persisted.isGroupCall),
     members: new Map(memberIds.map(id => [id, userById.get(id)?.name || id])),
+    avatars: new Map(memberIds.map(id => [id, userById.get(id)?.avatar || ''])),
+    muted: new Map(memberIds.map(id => [id, false])),
     invited: new Set(inviteExpiresAt > now ? invitedUsers : []),
     invitedAt: new Map(inviteExpiresAt > now ? invitedUsers.map(id => [id, inviteExpiresAt - INVITE_TTL_MS]) : []),
     inviteSignal: {kind: 'invite', video: persisted.callType === 'video'},
@@ -85,7 +87,12 @@ const restoreActiveCall = async (roomId, requestedCallId) => {
   return call;
 };
 
-const callParticipants = call => Array.from(call.members, ([id, name]) => ({id, name}));
+const callParticipants = call => Array.from(call.members, ([id, name]) => ({
+  id,
+  name,
+  avatar: call.avatars?.get(id) || '',
+  muted: call.muted?.get(id) === true,
+}));
 const emitCallEventToUsers = (io, roomId, from, signal, userIds) => {
   const payload = {roomId: String(roomId), from: String(from), signal};
   for (const userId of new Set((userIds || []).map(String).filter(id => id && id !== String(from)))) {
@@ -183,7 +190,7 @@ export const handleCallEvents = (socket, io) => {
   socket.on("webrtc-signal", async (data, ack) => {
     try {
       const signal = data?.signal;
-      const allowedKinds = new Set(['invite', 'accept', 'decline', 'busy', 'end', 'member-left', 'offer', 'answer', 'candidate', 'camera']);
+      const allowedKinds = new Set(['invite', 'accept', 'decline', 'busy', 'end', 'member-left', 'offer', 'answer', 'candidate', 'camera', 'microphone']);
       if (!mongoose.Types.ObjectId.isValid(data?.roomId) || !signal || typeof signal !== 'object' ||
           typeof signal.callId !== 'string' || signal.callId.length < 8 || signal.callId.length > 100 ||
           !allowedKinds.has(signal.kind)) {
@@ -233,7 +240,7 @@ export const handleCallEvents = (socket, io) => {
         // Hidden chats are only callable from a device that has unlocked the room.
         const inviteeIds = inviteCandidates.filter(id => !hiddenUserIds.has(id) || joinedRoomUsers.has(id));
         if (!call) {
-          const caller = await User.findOne({lv001: senderId}).select('name lv001').lean();
+          const caller = await User.findOne({lv001: senderId}).select('name lv001 avatar').lean();
           const persistedCall = await startCallService({
             roomId, userId: senderId, io,
             callType: signal.video ? 'video' : 'audio',
@@ -250,6 +257,8 @@ export const handleCallEvents = (socket, io) => {
             owner: senderId,
             group: room.type === 'group',
             members: new Map([[senderId, caller?.name || caller?.lv001 || 'Người gọi']]),
+            avatars: new Map([[senderId, caller?.avatar || '']]),
+            muted: new Map([[senderId, false]]),
             invited: new Set(),
             invitedAt: new Map(),
             inviteSignal: {...signal},
@@ -307,8 +316,12 @@ export const handleCallEvents = (socket, io) => {
           return;
         }
         if (isInvited) {
-          const user = await User.findOne({lv001: senderId}).select('name lv001').lean();
+          const user = await User.findOne({lv001: senderId}).select('name lv001 avatar').lean();
           call.members.set(senderId, user?.name || user?.lv001 || 'Thành viên');
+          if (!call.avatars) call.avatars = new Map();
+          call.avatars.set(senderId, user?.avatar || '');
+          if (!call.muted) call.muted = new Map();
+          call.muted.set(senderId, false);
           call.invited.delete(senderId);
           call.invitedAt.delete(senderId);
         }
@@ -383,6 +396,18 @@ export const handleCallEvents = (socket, io) => {
           return;
         }
         emitCallEventToUsers(io, roomId, senderId, signal, [...call.members.keys()]);
+        acknowledge({success: true});
+        return;
+      }
+
+      if (signal.kind === 'microphone') {
+        if (!isMember || typeof signal.muted !== 'boolean') {
+          acknowledge({success: false, error: 'Call member required'});
+          return;
+        }
+        if (!call.muted) call.muted = new Map();
+        call.muted.set(senderId, signal.muted);
+        emitCallEventToUsers(io, roomId, senderId, {...signal, participants: callParticipants(call)}, [...call.members.keys()]);
         acknowledge({success: true});
         return;
       }

@@ -29,6 +29,22 @@ const roomSchema = new mongoose.Schema({
     type: String,
     required: false,
   },
+  description: {
+    type: String,
+    default: '',
+  },
+  isCompanyGroup: {
+    type: Boolean,
+    default: false,
+  },
+  companyGroupKey: {
+    type: String,
+    required: false,
+  },
+  companyDatabase: {
+    type: String,
+    required: false,
+  },
   createdBy: {
     type: String,
     required: true,
@@ -69,5 +85,6 @@ roomSchema.pre('validate', function (next) {
 
 // Tạo compound index để tối ưu truy vấn phòng 1-1
 roomSchema.index({ participants: 1, type: 1 });
+roomSchema.index({companyGroupKey: 1}, {unique: true, sparse: true});
 
 export default mongoose.model('Room', roomSchema);

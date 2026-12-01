@@ -17,6 +17,15 @@ const userSchema = new mongoose.Schema({
     default: null,
     index: true,
   },
+  companyDatabase: {
+    type: String,
+    default: null,
+    index: true,
+  },
+  companyDatabaseSyncedAt: {
+    type: Date,
+    default: null,
+  },
   name: {
     type: String,
     required: true,

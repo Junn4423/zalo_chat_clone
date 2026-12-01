@@ -889,6 +889,38 @@ export const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#dbe6f0',
   },
+  companyGroupIntro: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    backgroundColor: '#f0f7ff',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#d5e7fa',
+  },
+  companyGroupIntroIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#dceeff',
+  },
+  companyGroupIntroCopy: {
+    flex: 1,
+    marginLeft: 10,
+  },
+  companyGroupIntroTitle: {
+    color: '#244b70',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  companyGroupIntroText: {
+    color: '#58738d',
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 2,
+  },
   groupPinBannerIcon: {
     width: 36,
     height: 36,

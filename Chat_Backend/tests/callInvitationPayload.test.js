@@ -13,7 +13,7 @@ test('builds the same direct audio invitation shape used by Socket.IO', () => {
     from: 'caller',
     signal: {
       kind: 'invite', callId: 'client-call-1', video: false, group: false,
-      participants: [{id: 'caller', name: 'Caller Name'}],
+      participants: [{id: 'caller', name: 'Caller Name', avatar: '', muted: false}],
     },
   });
 });
@@ -29,6 +29,6 @@ test('keeps group, video, and accepted participant data in a polled invitation',
   assert.equal(invite.signal.video, true);
   assert.equal(invite.signal.group, true);
   assert.deepEqual(invite.signal.participants, [
-    {id: 'caller', name: 'Caller'}, {id: 'member', name: 'Member'},
+    {id: 'caller', name: 'Caller', avatar: '', muted: false}, {id: 'member', name: 'Member', avatar: '', muted: false},
   ]);
 });

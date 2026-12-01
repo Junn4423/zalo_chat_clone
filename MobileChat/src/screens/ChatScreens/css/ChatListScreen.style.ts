@@ -182,6 +182,7 @@ export const styles = StyleSheet.create({
   },
   tabContainer: {
     flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#fff',
     paddingVertical: 7,
     paddingHorizontal: 8,
@@ -189,11 +190,13 @@ export const styles = StyleSheet.create({
     borderBottomColor: '#edf0f3',
   },
   tab: {
-    flex: 1,
+    flex: 0,
+    minWidth: 72,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 9,
+    paddingHorizontal: 9,
     marginHorizontal: 3,
     borderRadius: 18,
     backgroundColor: '#f2f4f6',

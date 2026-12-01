@@ -1758,6 +1758,13 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         <View style={{flexDirection: 'row', alignItems: 'center', flex: 1}}><Icon name="location-arrow" size={15} color="#2179ee" /><Text style={{marginLeft: 8, color: '#245b91', fontSize: 13, fontWeight: '600'}}>Đang chia sẻ vị trí trực tiếp</Text></View>
         <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dừng chia sẻ vị trí trực tiếp" onPress={() => { void stopLiveLocationSharing(); }} style={{paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, backgroundColor: '#fff'}}><Text style={{fontSize: 12, fontWeight: '700', color: '#bd4651'}}>Dừng</Text></TouchableOpacity>
       </View>}
+      {route.params?.isCompanyGroup && <View style={styles.companyGroupIntro}>
+        <View style={styles.companyGroupIntroIcon}><Icon name="building" size={15} color="#2179ee" /></View>
+        <View style={styles.companyGroupIntroCopy}>
+          <Text style={styles.companyGroupIntroTitle}>Nhóm mặc định của công ty</Text>
+          <Text style={styles.companyGroupIntroText}>{route.params?.companyGroupDescription || 'Đây là nhóm do hệ thống tạo cho các tài khoản có cùng mã cơ sở dữ liệu công ty.'}</Text>
+        </View>
+      </View>}
       <TouchableOpacity
         accessibilityRole="button"
         accessibilityLabel={isGroupChat ? 'Mở bảng tin nhóm' : 'Mở tin nhắn đã ghim'}

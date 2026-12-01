@@ -1,9 +1,10 @@
-import {authenticateCouchAccount, syncCouchAccountDirectory} from '../../services/couchAuth.service.js';
+import {authenticateCouchAccount} from '../../services/couchAuth.service.js';
 import {generateToken} from '../token.js';
 import User from '../../models/User.js';
 import cookieOptions from '../../config/cookieOptions.js';
 import { getOrCreateOneToOneRoomService } from '../../services/room.service.js';
 import ChatPreference from '../../models/ChatPreference.js';
+import {ensureCompanyGroupForUser, syncCompanyAccountDirectory} from '../../services/companyGroup.service.js';
 
 export const login = async (req, res) => {
   try {
@@ -19,12 +20,14 @@ export const login = async (req, res) => {
 
     // Copy safe profile fields only; account hashes and tenant DB credentials
     // remain inside CouchDB and are never returned to the app.
-    const syncResult = await syncCouchAccountDirectory();
+    const syncResult = await syncCompanyAccountDirectory();
     const mongoUser = await User.findOneAndUpdate(
       {lv001: couchAccount.username},
       {
         $set: {
           name: couchAccount.name,
+          companyDatabase: couchAccount.companyDatabase || null,
+          companyDatabaseSyncedAt: new Date(),
           onlineStatus: true,
           lastActive: new Date(),
         },
@@ -36,6 +39,11 @@ export const login = async (req, res) => {
       },
       {new: true, upsert: true, setDefaultsOnInsert: true},
     );
+    try {
+      await ensureCompanyGroupForUser(couchAccount.username, {companyDatabase: couchAccount.companyDatabase});
+    } catch (error) {
+      console.warn('Auth: could not create the default company group', {error: error.message});
+    }
     const token = generateToken(couchAccount.username);
     const io = req.app.get('io');
 

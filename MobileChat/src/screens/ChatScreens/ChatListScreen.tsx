@@ -80,7 +80,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const [roomIds, setRoomIds] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState('');
   const [employeeLoadError, setEmployeeLoadError] = useState('');
-  const [activeTab, setActiveTab] = useState<'all' | 'priority' | 'unread' | 'employees' | 'groups'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'company' | 'priority' | 'unread' | 'employees' | 'groups'>('all');
   const [onlineUsers, setOnlineUsers] = useState<Set<string>>(new Set());
   const [pendingOnlineEvents, setPendingOnlineEvents] = useState<string[]>([]);
   const [snapshotOwner, setSnapshotOwner] = useState<string | null>(null);
@@ -1146,6 +1146,9 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     if (activeTab === 'employees') {
       // Chỉ hiển thị nhân viên đang online
       return sortedFriends.filter(friend => onlineUsers.has(friend.userId) && matchesSearch(friend));
+    } else if (activeTab === 'company') {
+      return sortedGroups.filter(group => Boolean(group.isCompanyGroup) && matchesSearch(group))
+        .map(group => ({...group, itemType: 'group'}));
     } else if (activeTab === 'groups') {
       return sortedGroups.filter(matchesSearch);
     } else {
@@ -1301,12 +1304,21 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
 
   // Component tab
   const renderTabs = () => (
-    <View style={styles.tabContainer}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabContainer}>
       <TouchableOpacity
         style={[styles.tab, activeTab === 'all' && styles.activeTab]}
         onPress={() => setActiveTab('all')}
       >
         <Text numberOfLines={1} style={[styles.tabText, activeTab === 'all' && styles.activeTabText]}>Tất cả</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityRole="tab"
+        accessibilityState={{selected: activeTab === 'company'}}
+        style={[styles.tab, activeTab === 'company' && styles.activeTab]}
+        onPress={() => setActiveTab('company')}
+      >
+        <Icon name="building" size={12} color={activeTab === 'company' ? '#1877e8' : '#666'} style={{marginRight: 5}} />
+        <Text numberOfLines={1} style={[styles.tabText, activeTab === 'company' && styles.activeTabText]}>Nhóm công ty</Text>
       </TouchableOpacity>
       <TouchableOpacity
         style={[styles.tab, activeTab === 'priority' && styles.activeTab]}
@@ -1333,7 +1345,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       >
         <Text style={[styles.tabText, activeTab === 'groups' && styles.activeTabText]}>Nhóm</Text>
       </TouchableOpacity>
-    </View>
+    </ScrollView>
   );
 
   return (
@@ -1505,7 +1517,9 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
                   navigation.navigate('ChatDetail', { 
                     chatId: item._id, 
                     chatName: item.name, 
-                    chatType: 'group' 
+                    chatType: 'group',
+                    isCompanyGroup: Boolean(item.isCompanyGroup),
+                    companyGroupDescription: item.isCompanyGroup ? item.description : undefined,
                   });
                 }}
               >

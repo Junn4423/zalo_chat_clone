@@ -6,6 +6,8 @@ export function buildPendingCallInvite(call, room, userById) {
   const participants = [...new Set(activeMemberIds)].map(id => ({
     id,
     name: userById.get(id)?.name || userById.get(id)?.lv001 || id,
+    avatar: userById.get(id)?.avatar || '',
+    muted: false,
   }));
 
   return {

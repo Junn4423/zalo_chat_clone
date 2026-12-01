@@ -95,6 +95,7 @@ export async function authenticateCouchAccount({username, password}) {
   return {
     username: account,
     name: String(matchingDocument.lv004 || '').trim() || account,
+    companyDatabase: String(matchingDocument.lv670 || '').trim() || null,
   };
 }
 
@@ -134,15 +135,17 @@ export async function syncCouchAccountDirectory() {
       username,
       name: String(document.lv004 || '').trim() || username,
       database,
+      companyDatabase: String(document.lv670 || '').trim() || null,
     });
   }
   const accounts = [...uniqueAccounts.values()];
 
-  const operations = accounts.map(({username, name, database}) => ({
+  const syncedAt = new Date();
+  const operations = accounts.map(({username, name, database, companyDatabase}) => ({
         updateOne: {
           filter: {lv001: username},
           update: {
-            $set: {name, couchDbDatabase: database},
+            $set: {name, couchDbDatabase: database, companyDatabase, companyDatabaseSyncedAt: syncedAt},
             $setOnInsert: {
               maNhanVien: `couch:${username}`,
               role: 'user',

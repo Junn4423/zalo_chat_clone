@@ -1,18 +1,19 @@
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
-import {AppState, Alert, Modal, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {AppState, Alert, Image, Modal, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {mediaDevices, MediaStream, RTCIceCandidate, RTCPeerConnection, RTCSessionDescription, RTCView} from 'react-native-webrtc';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import {useAuthStore} from '../auth/store/login.store';
 import {connectSocket} from '../utils/socket';
 import {getHiddenChatAccessToken} from '../services/hiddenChatAccess';
+import {resolveAvatarUri} from '../utils/avatar';
 import constants from '../contents/Api_URL';
 
 type Phase = 'incoming' | 'ringing' | 'connecting' | 'connected';
-type Participant = {id: string; name: string};
+type Participant = {id: string; name: string; avatar?: string; muted?: boolean};
 type Call = {id: string; roomId: string; peer: string; video: boolean; group: boolean; joined: boolean; phase: Phase; peerOnline?: boolean; participants: Participant[]};
 type Signal = {
-  kind: 'invite' | 'accept' | 'decline' | 'busy' | 'end' | 'member-left' | 'offer' | 'answer' | 'candidate' | 'camera';
-  callId: string; video?: boolean; group?: boolean; sdp?: any; candidate?: any; to?: string; participants?: Participant[];
+  kind: 'invite' | 'accept' | 'decline' | 'busy' | 'end' | 'member-left' | 'offer' | 'answer' | 'candidate' | 'camera' | 'microphone';
+  callId: string; video?: boolean; muted?: boolean; group?: boolean; sdp?: any; candidate?: any; to?: string; participants?: Participant[];
 };
 type SignalEvent = {roomId: string; from: string; signal: Signal};
 type PeerState = {connection: any; remoteReady: boolean; pendingCandidates: any[]};
@@ -42,7 +43,9 @@ const normalizeParticipants = (items?: Participant[]) => {
   if (!Array.isArray(items)) return [];
   const unique = new Map<string, Participant>();
   for (const item of items) {
-    if (item && typeof item.id === 'string' && item.id) unique.set(item.id, {id: item.id, name: item.name || 'Thành viên'});
+    if (item && typeof item.id === 'string' && item.id) {
+      unique.set(item.id, {id: item.id, name: item.name || 'Thành viên', avatar: item.avatar || '', muted: item.muted === true});
+    }
   }
   return Array.from(unique.values());
 };
@@ -56,6 +59,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [speakerOn, setSpeakerOn] = useState(false);
   const [remoteCameraEnabled, setRemoteCameraEnabled] = useState<Record<string, boolean>>({});
+  const [remoteMuted, setRemoteMuted] = useState<Record<string, boolean>>({});
   const current = useRef<Call | null>(null);
   const peerConnections = useRef<Map<string, PeerState>>(new Map());
   const localRef = useRef<MediaStream | null>(null);
@@ -86,7 +90,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     localRef.current?.getTracks().forEach(track => track.stop());
     localRef.current = null;
     localPromise.current = null;
-    if (mounted.current) { setCall(null); setLocal(null); setRemoteStreams([]); setMuted(false); setCameraEnabled(true); setSpeakerOn(false); setRemoteCameraEnabled({}); }
+    if (mounted.current) { setCall(null); setLocal(null); setRemoteStreams([]); setMuted(false); setCameraEnabled(true); setSpeakerOn(false); setRemoteCameraEnabled({}); setRemoteMuted({}); }
   }, [closePeer]);
   const emitSignal = useCallback((c: Call, payload: Omit<Signal, 'callId'>, callback?: (error: Error | null, result?: any) => void) => {
     if (!auth?.user?.username || !auth.token) return;
@@ -121,6 +125,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       return;
     }
     const participants = normalizeParticipants(data.participants);
+    setRemoteMuted(Object.fromEntries(participants.filter(item => item.id !== auth?.user?.username).map(item => [item.id, item.muted === true])));
     const incoming: Call = {
       id: data.callId,
       roomId,
@@ -277,6 +282,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           return;
         }
         const participants = normalizeParticipants(result.participants);
+        setRemoteMuted(Object.fromEntries(participants.filter(item => item.id !== auth?.user?.username).map(item => [item.id, item.muted === true])));
         const joined = {...current.current!, participants, phase: 'connecting' as Phase};
         update(joined);
         void negotiateWithParticipants(joined, participants);
@@ -316,6 +322,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         return;
       }
       const participants = normalizeParticipants(result.participants);
+      setRemoteMuted(Object.fromEntries(participants.filter(item => item.id !== auth?.user?.username).map(item => [item.id, item.muted === true])));
       const peerOnline = !!result.peerOnline;
       callAudio?.start(peerOnline ? 'outgoing_online' : 'outgoing_offline');
       update({...current.current, peerOnline, participants});
@@ -350,6 +357,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
 
       if (data.kind === 'camera') {
         setRemoteCameraEnabled(previous => ({...previous, [from]: data.video !== false}));
+        return;
+      }
+      if (data.kind === 'microphone') {
+        setRemoteMuted(previous => ({...previous, [from]: data.muted === true}));
+        if (Array.isArray(data.participants)) update({...c, participants: normalizeParticipants(data.participants)});
         return;
       }
 
@@ -451,6 +463,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     const next = !muted;
     localRef.current?.getAudioTracks().forEach(track => { track.enabled = !next; });
     setMuted(next);
+    const active = current.current;
+    if (active) emitSignal(active, {kind: 'microphone', muted: next});
   };
   const toggleSpeaker = () => {
     const next = !speakerOn;
@@ -508,6 +522,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     localRef.current?.getVideoTracks().forEach(track => (track as any)._switchCamera?.());
   };
   const participantName = (id: string) => call?.participants.find(item => item.id === id)?.name || 'Thành viên';
+  const participantAvatar = (id: string, isSelf: boolean) => resolveAvatarUri(
+    isSelf ? auth?.user?.avatar : call?.participants.find(item => item.id === id)?.avatar,
+  );
+  const participantMuted = (id: string) => Boolean(remoteMuted[id] ?? call?.participants.find(item => item.id === id)?.muted);
+  const remoteAudioMuted = Boolean(!call?.group && call?.participants.some(item => item.id !== auth?.user?.username && participantMuted(item.id)));
+  const audioPeer = call?.participants.find(item => item.id !== auth?.user?.username);
+  const audioPeerAvatarUri = audioPeer?.avatar ? resolveAvatarUri(audioPeer.avatar) : undefined;
 
   const statusText = call?.phase === 'incoming' ? `Cuộc gọi ${call.video ? 'video' : 'thoại'} đến` :
     call?.phase === 'ringing' ? (call.peerOnline === undefined ? 'Đang gọi…' : call.peerOnline ? 'Đang đổ chuông…' : 'Đang kết nối…') :
@@ -516,15 +537,20 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   const renderParticipantVideo = (participantId: string, name: string, group: boolean, groupSolo = false) => {
     const isSelf = participantId === auth?.user?.username;
     const stream = isSelf ? local : remoteStreams.find(item => item.id === participantId)?.stream;
+    const avatarUri = participantAvatar(participantId, isSelf);
     const hasVideoTrack = Boolean(stream?.getVideoTracks?.().some(track => track.readyState !== 'ended'));
     const cameraOn = Boolean(stream && hasVideoTrack && (isSelf ? cameraEnabled : remoteCameraEnabled[participantId] !== false));
     return <View key={participantId} style={group ? groupSolo ? styles.groupSoloTile : styles.groupTile : styles.remoteTile}>
       {cameraOn && stream ? <RTCView streamURL={stream.toURL()} style={styles.remote} objectFit="cover" mirror={isSelf} /> :
         <View style={styles.participantPlaceholder}>
-          <View style={styles.participantAvatar}><Text style={styles.participantAvatarText}>{(isSelf ? 'B' : name.trim().slice(0, 1)).toUpperCase()}</Text></View>
+          <View style={styles.participantAvatar}>
+            {avatarUri ? <Image source={{uri: avatarUri}} style={styles.participantAvatarImage} /> : <Text style={styles.participantAvatarText}>{(isSelf ? 'B' : name.trim().slice(0, 1)).toUpperCase()}</Text>}
+          </View>
           <Text style={styles.placeholderName}>{isSelf ? 'Bạn' : name}</Text>
           {!stream && <Text style={styles.placeholderStatus}>{call?.phase === 'ringing' ? 'Đang chờ tham gia…' : 'Đang bật camera…'}</Text>}
+          {!!stream && !isSelf && remoteCameraEnabled[participantId] === false && <Text style={styles.placeholderStatus}>Đã tắt camera</Text>}
         </View>}
+      {!isSelf && participantMuted(participantId) && <View style={styles.mutedBadge}><Icon name="microphone-slash" size={13} color="#fff" /><Text style={styles.mutedBadgeText}>Tắt mic</Text></View>}
       {group && <Text numberOfLines={1} style={styles.tileName}>{isSelf ? 'Bạn' : name}</Text>}
     </View>;
   };
@@ -545,7 +571,10 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           <Text style={styles.participantCount}>{call.participants.length} người tham gia</Text>
           <View style={styles.participantStrip}>
             {call.participants.slice(0, 5).map(item => <View key={item.id} style={styles.participantPill}>
-              <Text style={styles.participantInitial}>{item.name.trim().slice(0, 1).toUpperCase()}</Text>
+              <View style={styles.participantInitialWrap}>
+                {item.avatar ? <Image source={{uri: resolveAvatarUri(item.avatar)}} style={styles.participantInitialImage} /> : <Text style={styles.participantInitial}>{item.name.trim().slice(0, 1).toUpperCase()}</Text>}
+                {participantMuted(item.id) && <View style={styles.participantMutedIcon}><Icon name="microphone-slash" size={9} color="#fff" /></View>}
+              </View>
               <Text numberOfLines={1} style={styles.participantName}>{item.id === auth?.user?.username ? 'Bạn' : item.name}</Text>
             </View>)}
             {call.participants.length > 5 && <Text style={styles.moreParticipants}>+{call.participants.length - 5}</Text>}
@@ -556,13 +585,22 @@ export function CallProvider({children}: {children: React.ReactNode}) {
             remoteStreams.length ? <>
               {remoteStreams.slice(0, 1).map(item => renderParticipantVideo(item.id, participantName(item.id), false))}
               {local && <View style={styles.localTile}>
-                {cameraEnabled ? <RTCView streamURL={local.toURL()} style={styles.remote} objectFit="cover" mirror /> : <View style={styles.cameraOff}><Icon name="user" size={24} color="#dbe5ef" /></View>}
+                {cameraEnabled ? <RTCView streamURL={local.toURL()} style={styles.remote} objectFit="cover" mirror /> : <View style={styles.cameraOff}>
+                  {participantAvatar(auth?.user?.username || '', true)
+                    ? <Image source={{uri: participantAvatar(auth?.user?.username || '', true)}} style={styles.cameraOffAvatar} />
+                    : <Icon name="user" size={24} color="#dbe5ef" />}
+                </View>}
                 <Text style={styles.localLabel}>Bạn</Text>
               </View>}
             </> : renderParticipantVideo(auth?.user?.username || 'self', 'Bạn', false)}
         </View>}
         {!call?.video && <View style={styles.audioStage}>
-          <View style={styles.audioAvatar}><Icon name="user" size={42} color="#dcecff" /></View>
+          <View style={styles.audioAvatarWrap}>
+            <View style={styles.audioAvatar}>
+              {audioPeerAvatarUri ? <Image source={{uri: audioPeerAvatarUri}} style={styles.audioAvatarImage} /> : <Icon name="user" size={42} color="#dcecff" />}
+            </View>
+            {remoteAudioMuted && <View style={styles.audioMuteBadge}><Icon name="microphone-slash" size={15} color="#fff" /></View>}
+          </View>
           <Text style={styles.audioPeer}>{call?.peer}</Text>
           <Text style={styles.audioHint}>{call?.phase === 'connected' ? 'Cuộc gọi thoại đang diễn ra' : statusText}</Text>
         </View>}
@@ -595,7 +633,10 @@ const styles = StyleSheet.create({
   participantCount: {fontSize: 13, color: '#c2d4e6', marginTop: 6},
   participantStrip: {height: 58, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, marginTop: 6},
   participantPill: {flexDirection: 'row', alignItems: 'center', maxWidth: 118, marginRight: 7, borderRadius: 18, paddingVertical: 5, paddingHorizontal: 8, backgroundColor: '#1b2630'},
+  participantInitialWrap: {position: 'relative'},
   participantInitial: {width: 24, height: 24, borderRadius: 12, overflow: 'hidden', textAlign: 'center', textAlignVertical: 'center', color: '#fff', backgroundColor: '#2878d0', fontSize: 13, fontWeight: '700'},
+  participantInitialImage: {width: 24, height: 24, borderRadius: 12, backgroundColor: '#2878d0'},
+  participantMutedIcon: {position: 'absolute', right: -3, bottom: -2, width: 14, height: 14, borderRadius: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: '#df424c', borderWidth: 1, borderColor: '#1b2630'},
   participantName: {color: '#eef3f8', fontSize: 12, marginLeft: 6, maxWidth: 74},
   moreParticipants: {color: '#b9c4ce', fontSize: 12, paddingHorizontal: 4},
   videoArea: {flex: 1, alignSelf: 'stretch', marginTop: 8, backgroundColor: '#101820', overflow: 'hidden'},
@@ -607,15 +648,22 @@ const styles = StyleSheet.create({
   localTile: {position: 'absolute', right: 14, top: 14, width: 104, height: 146, backgroundColor: '#293e52', borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: '#ffffff55'},
   localLabel: {position: 'absolute', left: 8, bottom: 7, color: '#fff', fontSize: 11, backgroundColor: '#0008', paddingHorizontal: 6, paddingVertical: 3, borderRadius: 8},
   participantPlaceholder: {flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#17232e'},
-  participantAvatar: {width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2c77c7'},
+  participantAvatar: {width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2c77c7', overflow: 'hidden'},
+  participantAvatarImage: {width: 66, height: 66},
   participantAvatarText: {fontSize: 26, color: '#fff', fontWeight: '700'},
   placeholderName: {fontSize: 14, fontWeight: '600', color: '#fff', marginTop: 12},
   placeholderStatus: {fontSize: 11, color: '#aebdca', marginTop: 5},
   tileName: {position: 'absolute', left: 8, bottom: 6, color: '#fff', fontSize: 12, backgroundColor: '#0008', paddingHorizontal: 5, borderRadius: 4},
+  mutedBadge: {position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5, backgroundColor: '#202a34dd'},
+  mutedBadgeText: {fontSize: 10, color: '#fff', marginLeft: 5, fontWeight: '600'},
   cameraOff: {flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#35434f'},
+  cameraOffAvatar: {width: 84, height: 84, borderRadius: 42},
   hiddenAudio: {position: 'absolute', width: 1, height: 1, opacity: 0},
   audioStage: {flex: 1, alignItems: 'center', justifyContent: 'center'},
-  audioAvatar: {width: 118, height: 118, borderRadius: 59, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2878d0', borderWidth: 5, borderColor: '#ffffff22'},
+  audioAvatarWrap: {position: 'relative'},
+  audioAvatar: {width: 118, height: 118, borderRadius: 59, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2878d0', borderWidth: 5, borderColor: '#ffffff22', overflow: 'hidden'},
+  audioAvatarImage: {width: 118, height: 118},
+  audioMuteBadge: {position: 'absolute', right: -2, bottom: 2, width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: '#dd3d46', borderWidth: 2, borderColor: '#0b1015'},
   audioPeer: {fontSize: 22, color: '#fff', fontWeight: '700', marginTop: 22},
   audioHint: {fontSize: 13, color: '#c2d4e6', marginTop: 8},
   controls: {minHeight: 142, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, paddingBottom: 26, paddingTop: 12},

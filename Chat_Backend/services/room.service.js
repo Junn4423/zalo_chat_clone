@@ -13,6 +13,31 @@ import GroupInvite from '../models/GroupInvite.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const friendPairKey = (left, right) => JSON.stringify([String(left), String(right)].sort());
+
+export const validateGroupParticipantIds = ({memberIds, createdBy, acceptedPairKeys = []}) => {
+  if (typeof createdBy !== 'string' || !createdBy.trim() || !Array.isArray(memberIds)
+    || memberIds.length < 1 || memberIds.length > 50
+    || memberIds.some(id => typeof id !== 'string' || !id.trim() || id.trim().length > 120)) {
+    throw Object.assign(new Error('Danh sách thành viên nhóm không hợp lệ'), {status: 400});
+  }
+
+  const normalized = memberIds.map(id => id.trim());
+  if (new Set(normalized).size !== normalized.length) {
+    throw Object.assign(new Error('Danh sách thành viên không được có tài khoản trùng lặp'), {status: 400});
+  }
+  const friendIds = normalized.filter(id => id !== createdBy.trim());
+  if (friendIds.length < 2 || friendIds.length > 49) {
+    throw Object.assign(new Error('Cần chọn ít nhất 2 người bạn để tạo nhóm'), {status: 400});
+  }
+
+  const accepted = new Set(Array.isArray(acceptedPairKeys) ? acceptedPairKeys : []);
+  if (friendIds.some(id => !accepted.has(friendPairKey(createdBy.trim(), id)))) {
+    throw Object.assign(new Error('Chỉ có thể tạo nhóm với bạn bè đã kết bạn'), {status: 403});
+  }
+  return [...friendIds, createdBy.trim()];
+};
+
 // Tạo phòng 1-1
 export const getOrCreateOneToOneRoomService = async (userId1, userId2) => {
   try {
@@ -50,57 +75,60 @@ export const getOrCreateOneToOneRoomService = async (userId1, userId2) => {
   }
 };
 
-export const createGroupService = async ({ tenNhom, thanhVien, groupImage }, createdBy) => {
+export const createGroupService = async ({tenNhom, thanhVien, groupImage}, createdBy) => {
   try {
-
-    if (!tenNhom || !thanhVien || thanhVien.length === 0) {
-      throw new Error('Tên nhóm và danh sách thành viên là bắt buộc');
+    const creatorId = String(createdBy || '').trim();
+    if (typeof tenNhom !== 'string' || !tenNhom.trim() || tenNhom.trim().length > 80) {
+      throw Object.assign(new Error('T\u00ean nh\u00f3m ph\u1ea3i t\u1eeb 1 \u0111\u1ebfn 80 k\u00fd t\u1ef1'), {status: 400});
+    }
+    if (!Array.isArray(thanhVien) || thanhVien.some(id => typeof id !== 'string' || !id.trim())) {
+      throw Object.assign(new Error('Danh s\u00e1ch th\u00e0nh vi\u00ean nh\u00f3m kh\u00f4ng h\u1ee3p l\u1ec7'), {status: 400});
     }
 
-    const users = await User.find({ lv001: { $in: thanhVien } });
-    if (users.length !== thanhVien.length) {
-      throw new Error('Một hoặc nhiều thành viên không tồn tại');
-    }
+    const requestedFriends = [...new Set(thanhVien.map(id => id.trim()))].filter(id => id !== creatorId);
+    const pairKeys = requestedFriends.map(id => friendPairKey(creatorId, id));
+    const acceptedFriendships = pairKeys.length
+      ? await Friendship.find({pairKey: {$in: pairKeys}, status: 'accepted'}).select('pairKey').lean()
+      : [];
+    const participants = validateGroupParticipantIds({
+      memberIds: thanhVien,
+      createdBy: creatorId,
+      acceptedPairKeys: acceptedFriendships.map(item => item.pairKey),
+    });
 
-    // Kiểm tra xem người dùng có phải là một trong những người tham gia không
-    if (!thanhVien.includes(createdBy)) {
-      thanhVien.push(createdBy);
+    const users = await User.find({lv001: {$in: participants}}).select('lv001').lean();
+    if (users.length !== participants.length) {
+      throw Object.assign(new Error('M\u1ed9t ho\u1eb7c nhi\u1ec1u th\u00e0nh vi\u00ean kh\u00f4ng t\u1ed3n t\u1ea1i'), {status: 404});
     }
 
     let groupImagePath = null;
     if (groupImage) {
-      // Xử lý base64 image
       const matches = groupImage.match(/^data:image\/([a-zA-Z]+);base64,(.+)$/);
-      if (!matches) {
-        throw new Error('Hình ảnh không hợp lệ');
-      }
+      if (!matches) throw Object.assign(new Error('H\u00ecnh \u1ea3nh kh\u00f4ng h\u1ee3p l\u1ec7'), {status: 400});
       const extension = matches[1];
-      const base64Data = matches[2];
-      const buffer = Buffer.from(base64Data, 'base64');
+      const buffer = Buffer.from(matches[2], 'base64');
       const filename = `${Date.now()}_group.${extension}`;
       const uploadDirectory = process.env.CHAT_UPLOAD_DIR || path.join(__dirname, '../Uploads');
       fs.mkdirSync(uploadDirectory, {recursive: true});
-      const uploadPath = path.join(uploadDirectory, filename);
-      fs.writeFileSync(uploadPath, buffer);
+      fs.writeFileSync(path.join(uploadDirectory, filename), buffer);
       groupImagePath = filename;
     }
 
     const room = new Room({
-      name: tenNhom,
-      participants: thanhVien,
+      name: tenNhom.trim(),
+      participants,
       type: 'group',
-      createdBy,
+      createdBy: creatorId,
       groupImage: groupImagePath,
       createdAt: new Date(),
     });
     await room.save();
-
     return room.toObject();
   } catch (error) {
-    console.error(`Room Service: Error creating group ${tenNhom}`, { error: error.message });
-    throw new Error(`Lỗi tạo nhóm: ${error.message}`);
+    console.error(`Room Service: Error creating group ${tenNhom}`, {error: error.message});
+    throw Object.assign(new Error(`L\u1ed7i t\u1ea1o ph\u00f2ng nh\u00f3m: ${error.message}`), {status: error.status || 500});
   }
-}
+};
 
 const requireGroupManager = async (room, userId) => {
   const user = await User.findOne({lv001: userId}).select('role').lean();

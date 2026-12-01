@@ -2,6 +2,9 @@ package com.mobilechat
 
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -80,6 +83,35 @@ class CallKeepAliveModule(context: ReactApplicationContext) : ReactContextBaseJa
     FirebaseMessaging.getInstance().token
       .addOnSuccessListener { token -> promise.resolve(token) }
       .addOnFailureListener { error -> promise.reject("FCM_TOKEN_FAILED", error.message, error) }
+  }
+
+  @ReactMethod
+  fun requestBackgroundCallExemption(promise: Promise) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      promise.resolve(true)
+      return
+    }
+    val context = reactApplicationContext
+    val powerManager = context.getSystemService(PowerManager::class.java)
+    if (powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true) {
+      promise.resolve(true)
+      return
+    }
+    val preferences = context.getSharedPreferences("mobilechat_call_settings", android.content.Context.MODE_PRIVATE)
+    if (preferences.getBoolean("battery_exemption_prompted", false)) {
+      promise.resolve(false)
+      return
+    }
+    try {
+      val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        .setData(Uri.parse("package:${context.packageName}"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+      preferences.edit().putBoolean("battery_exemption_prompted", true).apply()
+      promise.resolve(false)
+    } catch (error: Exception) {
+      promise.reject("CALL_BATTERY_SETTINGS_FAILED", error.message, error)
+    }
   }
 
   @ReactMethod

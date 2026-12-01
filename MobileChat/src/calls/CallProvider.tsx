@@ -35,6 +35,7 @@ const callKeepAlive = NativeModules.MobileChatCallKeepAlive as {
   consumePendingIncomingCall: () => Promise<string | null>;
   dismissIncomingCall: (callId: string) => void;
   getFirebaseToken: () => Promise<string | null>;
+  requestBackgroundCallExemption: () => Promise<boolean>;
 } | undefined;
 
 const normalizeParticipants = (items?: Participant[]) => {
@@ -154,6 +155,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         }
         if (!active) return;
         await callKeepAlive?.start(auth.token, auth.user.username, JSON.stringify(auth));
+        await callKeepAlive?.requestBackgroundCallExemption();
         const firebaseToken = await callKeepAlive?.getFirebaseToken();
         if (active && firebaseToken) {
           void fetch(constants.API_URLS.PUSH_TOKEN, {

@@ -48,7 +48,7 @@ export const createGroup = async (req, res) => {
 
         res.status(201).json(room);
     } catch (error) {
-        res.status(500).json({ error: `Lỗi tạo phòng nhóm: ${error.message}` });
+        res.status(error.status || 500).json({error: error.message || 'Không thể tạo nhóm'});
     }
 };
 

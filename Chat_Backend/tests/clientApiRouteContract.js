@@ -33,6 +33,8 @@ export const protectedClientRoutes = [
   ['GET', `/api/chat/unread-count/${roomId}`],
   ['POST', '/api/room/create-one-to-one'],
   ['POST', '/api/room/create-group'],
+  ['POST', `/api/room/${roomId}/invites`],
+  ['POST', '/api/room/join-by-invite'],
   ['GET', '/api/room/my-rooms'],
   ['GET', '/api/room/my-groups'],
   ['GET', '/api/room/hidden-ids'],

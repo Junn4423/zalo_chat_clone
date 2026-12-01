@@ -7,7 +7,10 @@ import Room from "../models/Room.js";
 /**
  * Bắt đầu cuộc gọi
  */
-export const startCallService = async ({ roomId, userId, io, callType = 'audio' }) => {
+export const startCallService = async ({
+    roomId, userId, io, callType = 'audio', clientCallId, isGroupCall = false,
+    invitedUsers = [], activeMemberIds = [], inviteExpiresAt,
+}) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(roomId)) {
             throw new Error("roomId không hợp lệ");
@@ -32,6 +35,11 @@ export const startCallService = async ({ roomId, userId, io, callType = 'audio' 
             callee: otherParticipants[0],
             status: "pending",
             callType: callType === 'video' ? 'video' : 'audio',
+            clientCallId: clientCallId || undefined,
+            isGroupCall: Boolean(isGroupCall),
+            invitedUsers: invitedUsers.map(String),
+            activeMemberIds: activeMemberIds.map(String),
+            inviteExpiresAt: inviteExpiresAt || undefined,
             participants: room.participants.length > 2 ? room.participants : [],
             startedAt: new Date(),
         });
@@ -40,7 +48,7 @@ export const startCallService = async ({ roomId, userId, io, callType = 'audio' 
         if (io) {
             setTimeout(async () => {
                 await handleCallTimeout({ roomId, callId: call._id, io });
-            }, 30000); // 30 giây
+            }, 45000);
         }
 
         return call.toObject();
@@ -151,7 +159,7 @@ export const handleCallTimeout = async ({ roomId, callId, io }) => {
         const now = new Date();
         const timeDiff = (now - call.startedAt) / 1000; // tính bằng giây
         
-        if (timeDiff >= 30) {
+        if (timeDiff >= 45) {
             // Cập nhật status thành no_answer
             await Call.findByIdAndUpdate(call._id, {
                 status: "no_answer",

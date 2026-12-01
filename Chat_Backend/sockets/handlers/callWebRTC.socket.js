@@ -6,30 +6,83 @@ import mongoose from 'mongoose';
 import { assertCanContactInRoom } from '../../services/contact-policy.service.js';
 import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
 import {sendIncomingCallPush} from '../../services/pushNotification.service.js';
+import Call from '../../models/Call.js';
+import {buildPendingCallInvite} from '../../services/callInvitationPayload.js';
 
 // Active WebRTC calls are intentionally process-local. A backend restart drops
-// signaling state, while chat history and the room membership remain durable.
+// live signaling state, but invitation state is persisted so background polling
+// and call acceptance can recover when REST and Socket.IO reach different workers.
 const activeCalls = new Map();
+const INVITE_TTL_MS = 45_000;
+const ACTIVE_CALL_TTL_MS = 60 * 60 * 1000;
 
 // Expose only active, still-pending invitations to the authenticated Android
 // foreground service. This is the fallback for calls when the RN JS runtime is
 // suspended after the user dismisses the app task.
-export const getPendingCallInvites = userId => {
+export const getPendingCallInvites = async userId => {
   const id = String(userId || '');
   if (!id) return [];
+  const calls = await Call.find({
+    invitedUsers: id,
+    status: {$in: ['pending', 'answered']},
+    inviteExpiresAt: {$gt: new Date()},
+  }).sort({startedAt: -1}).limit(8).lean();
+  if (!calls.length) return [];
+
+  const roomIds = [...new Set(calls.map(call => String(call.roomId)))];
+  const rooms = await Room.find({_id: {$in: roomIds}, participants: id, deletedAt: null})
+    .select('_id type')
+    .lean();
+  const roomById = new Map(rooms.map(room => [String(room._id), room]));
+  const userIds = [...new Set(calls.flatMap(call => [
+    String(call.caller), ...(call.activeMemberIds || []).map(String),
+  ]))];
+  const users = await User.find({lv001: {$in: userIds}}).select('lv001 name').lean();
+  const userById = new Map(users.map(user => [String(user.lv001), user]));
+
+  return calls.flatMap(call => {
+    const room = roomById.get(String(call.roomId));
+    if (!room || !call.clientCallId) return [];
+    return [buildPendingCallInvite(call, room, userById)];
+  });
+};
+
+const restoreActiveCall = async (roomId, requestedCallId) => {
   const now = Date.now();
-  return Array.from(activeCalls.values())
-    .filter(call => call.invited.has(id) && now - Number(call.invitedAt.get(id) || call.createdAt) <= 45_000)
-    .map(call => ({
-      roomId: call.roomId,
-      from: call.owner,
-      signal: {
-        ...call.inviteSignal,
-        callId: call.callId,
-        group: call.group,
-        participants: callParticipants(call),
-      },
-    }));
+  const filter = {
+    roomId,
+    status: {$in: ['pending', 'answered']},
+    ...(requestedCallId ? {clientCallId: requestedCallId} : {}),
+    $or: [
+      {status: 'pending', inviteExpiresAt: {$gt: new Date(now)}},
+      {status: 'answered', startedAt: {$gt: new Date(now - ACTIVE_CALL_TTL_MS)}},
+    ],
+  };
+  const persisted = await Call.findOne(filter).sort({startedAt: -1}).lean();
+  if (!persisted?.clientCallId) return null;
+  const memberIds = [...new Set((persisted.activeMemberIds?.length
+    ? persisted.activeMemberIds
+    : [persisted.caller]).map(String))];
+  const invitedUsers = (persisted.invitedUsers || []).map(String);
+  const users = await User.find({lv001: {$in: [...memberIds, ...invitedUsers]}})
+    .select('lv001 name')
+    .lean();
+  const userById = new Map(users.map(user => [String(user.lv001), user]));
+  const inviteExpiresAt = persisted.inviteExpiresAt ? new Date(persisted.inviteExpiresAt).getTime() : 0;
+  const call = {
+    callId: String(persisted.clientCallId),
+    recordId: String(persisted._id),
+    roomId: String(persisted.roomId),
+    owner: String(persisted.caller),
+    group: Boolean(persisted.isGroupCall),
+    members: new Map(memberIds.map(id => [id, userById.get(id)?.name || id])),
+    invited: new Set(inviteExpiresAt > now ? invitedUsers : []),
+    invitedAt: new Map(inviteExpiresAt > now ? invitedUsers.map(id => [id, inviteExpiresAt - INVITE_TTL_MS]) : []),
+    inviteSignal: {kind: 'invite', video: persisted.callType === 'video'},
+    createdAt: new Date(persisted.startedAt || now).getTime(),
+  };
+  activeCalls.set(String(roomId), call);
+  return call;
 };
 
 const callParticipants = call => Array.from(call.members, ([id, name]) => ({id, name}));
@@ -137,6 +190,7 @@ export const handleCallEvents = (socket, io) => {
       const roomId = String(data.roomId);
       const senderId = String(socket.userId);
       let call = activeCalls.get(roomId);
+      if (!call) call = await restoreActiveCall(roomId, signal.kind === 'invite' ? undefined : signal.callId);
       const acknowledge = result => { if (typeof ack === 'function') ack(result); };
 
       if (signal.kind === 'invite') {
@@ -151,9 +205,23 @@ export const handleCallEvents = (socket, io) => {
           userId: {$in: inviteCandidates},
           hidden: true,
         }).distinct('userId')).map(String));
+        const connectedSockets = Array.from(io.sockets.sockets.values());
+        const joinedRoomUsers = new Set(connectedSockets
+          .filter(peer => peer.rooms.has(roomId))
+          .map(peer => String(peer.userId)));
+        // Hidden chats are only callable from a device that has unlocked the room.
+        const inviteeIds = inviteCandidates.filter(id => !hiddenUserIds.has(id) || joinedRoomUsers.has(id));
         if (!call) {
           const caller = await User.findOne({lv001: senderId}).select('name lv001').lean();
-          const persistedCall = await startCallService({roomId, userId: senderId, io, callType: signal.video ? 'video' : 'audio'});
+          const persistedCall = await startCallService({
+            roomId, userId: senderId, io,
+            callType: signal.video ? 'video' : 'audio',
+            clientCallId: signal.callId,
+            isGroupCall: room.type === 'group',
+            invitedUsers: inviteeIds,
+            activeMemberIds: [senderId],
+            inviteExpiresAt: new Date(Date.now() + INVITE_TTL_MS),
+          });
           call = {
             callId: signal.callId,
             recordId: String(persistedCall?._id || ''),
@@ -170,26 +238,24 @@ export const handleCallEvents = (socket, io) => {
           setTimeout(() => {
             const pending = activeCalls.get(roomId);
             if (pending?.callId === signal.callId && pending.members.size === 1) removeCall(pending);
-          }, 32000).unref?.();
+          }, INVITE_TTL_MS + 5000).unref?.();
           setTimeout(() => {
-            if (activeCalls.get(roomId)?.callId === call.callId && Date.now() - call.createdAt >= 60 * 60 * 1000) removeCall(call);
-          }, 60 * 60 * 1000).unref?.();
+            if (activeCalls.get(roomId)?.callId === call.callId && Date.now() - call.createdAt >= ACTIVE_CALL_TTL_MS) removeCall(call);
+          }, ACTIVE_CALL_TTL_MS).unref?.();
         }
         if (call.owner !== senderId) {
           acknowledge({success: false, error: 'Chỉ người tạo cuộc gọi mới có thể mời thành viên'});
           return;
         }
-        // Read presence at dispatch time, after database work, so a recently
-        // connected device does not get misclassified as offline.
-        const connectedSockets = Array.from(io.sockets.sockets.values());
-        const joinedRoomUsers = new Set(connectedSockets
-          .filter(peer => peer.rooms.has(roomId))
-          .map(peer => String(peer.userId)));
-        // Hidden chats are not joined on a recipient's other devices. Only send
-        // an invite to that account when one of its sessions has unlocked the room.
-        const inviteeIds = inviteCandidates.filter(id => !hiddenUserIds.has(id) || joinedRoomUsers.has(id));
         call.invited = new Set(inviteeIds.filter(id => !call.members.has(id)));
         call.invitedAt = new Map(Array.from(call.invited, id => [id, Date.now()]));
+        await Call.updateOne({_id: call.recordId}, {$set: {
+          clientCallId: call.callId,
+          isGroupCall: call.group,
+          invitedUsers: Array.from(call.invited),
+          activeMemberIds: Array.from(call.members.keys()),
+          inviteExpiresAt: new Date(Date.now() + INVITE_TTL_MS),
+        }});
         const inviteSignal = {...signal, group: call.group, participants: callParticipants(call)};
         call.inviteSignal = {...signal};
         emitCallEventToUsers(io, roomId, senderId, inviteSignal, inviteeIds);
@@ -211,6 +277,7 @@ export const handleCallEvents = (socket, io) => {
       if (call.invited.has(senderId) && !isInvited) {
         call.invited.delete(senderId);
         call.invitedAt.delete(senderId);
+        await Call.updateOne({_id: call.recordId}, {$pull: {invitedUsers: senderId}});
       }
 
       if (signal.kind === 'accept') {
@@ -224,7 +291,13 @@ export const handleCallEvents = (socket, io) => {
           call.invited.delete(senderId);
           call.invitedAt.delete(senderId);
         }
-        if (isInvited) await acceptCallService({roomId, userId: senderId, callId: call.recordId});
+        if (isInvited) {
+          await acceptCallService({roomId, userId: senderId, callId: call.recordId});
+          await Call.updateOne({_id: call.recordId}, {
+            $pull: {invitedUsers: senderId},
+            $addToSet: {activeMemberIds: senderId},
+          });
+        }
         const accepted = {...signal, participants: callParticipants(call)};
         emitCallEventToUsers(io, roomId, senderId, accepted, [...call.members.keys()]);
         acknowledge({success: true, participants: callParticipants(call)});
@@ -238,6 +311,7 @@ export const handleCallEvents = (socket, io) => {
         }
         call.invited.delete(senderId);
         call.invitedAt.delete(senderId);
+        await Call.updateOne({_id: call.recordId}, {$pull: {invitedUsers: senderId}});
         const event = {...signal, to: call.owner};
         emitCallEventToUsers(io, roomId, senderId, event, [call.owner]);
         if (!call.group || (call.invited.size === 0 && call.members.size === 1)) {
@@ -256,6 +330,10 @@ export const handleCallEvents = (socket, io) => {
         }
         call.invited.delete(senderId);
         call.invitedAt.delete(senderId);
+        await Call.updateOne({_id: call.recordId}, {$pull: {
+          invitedUsers: senderId,
+          activeMemberIds: senderId,
+        }});
         if (senderId === call.owner) {
           await endCallService({roomId, userId: senderId, reason: signal.reason || 'ended', io, callId: call.recordId});
           emitCallEventToUsers(io, roomId, senderId, {...signal, endedBy: senderId}, [...call.members.keys(), ...call.invited]);
@@ -270,6 +348,7 @@ export const handleCallEvents = (socket, io) => {
             emitCallEventToUsers(io, roomId, senderId, {...signal, kind: 'end', endedBy: senderId}, [...call.members.keys(), ...call.invited]);
             removeCall(call);
           } else {
+            await Call.updateOne({_id: call.recordId}, {$pull: {activeMemberIds: senderId}});
             emitCallEventToUsers(io, roomId, senderId, {...signal, kind: 'member-left', participants: callParticipants(call)}, [...call.members.keys()]);
           }
         }

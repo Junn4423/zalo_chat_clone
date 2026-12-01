@@ -9,9 +9,13 @@ import {getPendingCallInvites} from '../../sockets/handlers/callWebRTC.socket.js
 
 const router = express.Router();
 
-router.get('/pending', protect, (req, res) => {
+router.get('/pending', protect, async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json({success: true, invites: getPendingCallInvites(req.userId)});
+  try {
+    res.json({success: true, invites: await getPendingCallInvites(req.userId)});
+  } catch {
+    res.status(500).json({success: false, error: 'Khong the kiem tra cuoc goi den'});
+  }
 });
 
 router.get('/history', protect, async (req, res) => {

@@ -10,6 +10,11 @@ const callSchema = new mongoose.Schema({
     default: 'pending'
   },
   callType: { type: String, enum: ['audio', 'video'], default: 'audio' },
+  clientCallId: { type: String, index: true },
+  isGroupCall: { type: Boolean, default: false },
+  invitedUsers: [{ type: String }],
+  activeMemberIds: [{ type: String }],
+  inviteExpiresAt: { type: Date, index: true },
   reason: { type: String }, // lý do kết thúc cuộc gọi
   startedAt: { type: Date, default: Date.now },
   answeredAt: { type: Date }, // thời điểm chấp nhận cuộc gọi

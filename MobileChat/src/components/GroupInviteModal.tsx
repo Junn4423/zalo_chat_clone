@@ -27,7 +27,7 @@ export default function GroupInviteModal({visible, groupName, link, onClose}: Pr
         <View style={styles.header}>
           <View style={{flex: 1, paddingRight: 12}}>
             <Text style={styles.title}>Mã QR mời vào nhóm</Text>
-            <Text style={styles.subtitle}>Bất kỳ ai có liên kết đều có thể tham gia nhóm trong 30 ngày.</Text>
+            <Text style={styles.subtitle}>Chỉ tài khoản cùng công ty mới tham gia được bằng liên kết trong 30 ngày.</Text>
           </View>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Đóng mã mời nhóm" onPress={onClose} style={styles.close}>
             <Icon name="times" size={18} color="#66727e" />

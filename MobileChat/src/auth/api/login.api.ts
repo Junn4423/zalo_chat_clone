@@ -20,7 +20,16 @@ export async function loginAPI(username: string, password: string) {
       body: JSON.stringify({ username, password }),
     });
   const data = await res.json();
-  if (res.ok && data.token) return data;
+  if (res.ok && data.token) {
+    const normalize = (value: unknown) => {
+      if (typeof value !== 'string' || !value.trim()) return '';
+      return value.trim().replace(/\/+$/, '').toLowerCase();
+    };
+    if (normalize(data.serviceUrl) !== normalize(constants.API_ORIGIN)) {
+      return {error: 'Bạn chưa có quyền sử dụng dịch vụ chat'};
+    }
+    return data;
+  }
   return { error: data.error || data.message || "Sai tài khoản/mật khẩu" };
   } catch (err) {
     return { error: "Không thể kết nối server" };

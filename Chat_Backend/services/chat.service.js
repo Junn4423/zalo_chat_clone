@@ -6,6 +6,7 @@ import { getContext, runWithContext } from '../utils/context.js';
 import { assertCanContactInRoom } from './contact-policy.service.js';
 import {normalizeGroupPoll, serializeGroupPoll} from './groupPoll.service.js';
 import {registerOnlineLocalFileTransfers} from './localFileTransfer.service.js';
+import {assertRoomInOneCompany} from './companyPolicy.service.js';
 
 // Lưu tin nhắn
 export const createReplyPreview = async (roomId, replyToId, fallbackPreview) => {
@@ -244,6 +245,7 @@ const getMessageAndAuthorizedRoom = async (messageId, userId) => {
   if (!message) throw Object.assign(new Error('Không tìm thấy tin nhắn'), {status: 404});
   const room = await Room.findOne({_id: message.roomId, participants: userId, deletedAt: null});
   if (!room) throw Object.assign(new Error('Bạn không có quyền truy cập tin nhắn này'), {status: 403});
+  await assertRoomInOneCompany(room, userId);
   return {message, room};
 };
 

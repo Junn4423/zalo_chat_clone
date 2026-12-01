@@ -2,6 +2,7 @@ import connectMySQL from '../config/mysql.js';
 import User from '../models/User.js';
 import Room from '../models/Room.js';
 import Message from '../models/Message.js';
+import {expectedChatApiDomain} from './chatEntitlement.service.js';
 
 export const getOnlineUsersService = async ({ username, password }) => {
   let connection;
@@ -154,10 +155,11 @@ export const layAllNhanVien = async (userId) => {
 
 // ===== ONLINE STATUS MANAGEMENT =====
 
-export const getOnlineUsersListService = async () => {
+export const getOnlineUsersListService = async (companyDatabase) => {
   try {
+    if (!companyDatabase) return [];
     // Lấy tất cả user đang online từ database
-    const onlineUsers = await User.find({ onlineStatus: true, allowAccountDiscovery: {$ne: false} })
+    const onlineUsers = await User.find({ onlineStatus: true, allowAccountDiscovery: {$ne: false}, companyDatabase, chatApiDomain: expectedChatApiDomain() })
       .select('lv001 name maNhanVien avatar lastActive')
       .sort({ lastActive: -1 });
 
@@ -168,10 +170,11 @@ export const getOnlineUsersListService = async () => {
   }
 };
 
-export const getAllUsersWithStatusService = async () => {
+export const getAllUsersWithStatusService = async (companyDatabase) => {
   try {
+    if (!companyDatabase) return [];
     // Lấy tất cả user với trạng thái online
-    const allUsers = await User.find({allowAccountDiscovery: {$ne: false}})
+    const allUsers = await User.find({allowAccountDiscovery: {$ne: false}, companyDatabase, chatApiDomain: expectedChatApiDomain()})
       .select('lv001 name maNhanVien avatar onlineStatus lastActive')
       .sort({ onlineStatus: -1, lastActive: -1 });
 
@@ -203,7 +206,7 @@ export const updateUserOnlineStatusService = async (userId, isOnline) => {
 export const getUserOnlineStatusService = async (userId) => {
   try {
     const user = await User.findOne({ lv001: userId })
-      .select('lv001 name maNhanVien avatar onlineStatus lastActive allowAccountDiscovery');
+      .select('lv001 name maNhanVien avatar onlineStatus lastActive allowAccountDiscovery companyDatabase chatApiDomain');
 
     if (!user) {
       throw new Error('User không tồn tại');

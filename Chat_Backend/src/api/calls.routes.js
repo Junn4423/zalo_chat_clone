@@ -6,6 +6,7 @@ import ChatPreference from '../../models/ChatPreference.js';
 import {protect} from '../../middleware/auth.middleware.js';
 import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
 import {getPendingCallInvites} from '../../sockets/handlers/callWebRTC.socket.js';
+import {expectedChatApiDomain} from '../../services/chatEntitlement.service.js';
 
 const router = express.Router();
 
@@ -50,10 +51,17 @@ router.get('/history', protect, async (req, res) => {
     if (!calls.length) return res.json({calls: []});
 
     const roomIds = [...new Set(calls.map(call => String(call.roomId)))];
+    const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
+    const eligibleUserIds = currentUser?.companyDatabase
+      ? await User.find({companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).distinct('lv001')
+      : [];
+    const eligibleUserIdSet = new Set(eligibleUserIds.map(String));
     const rooms = await Room.find({_id: {$in: roomIds}, participants: userId})
       .select('_id name type participants groupImage deletedAt')
       .lean();
-    const roomById = new Map(rooms.map(room => [String(room._id), room]));
+    const roomById = new Map(rooms
+      .filter(room => !room.deletedAt && (room.participants || []).every(id => eligibleUserIdSet.has(String(id))))
+      .map(room => [String(room._id), room]));
     const relatedUserIds = new Set();
     calls.forEach(call => {
       relatedUserIds.add(String(call.caller));

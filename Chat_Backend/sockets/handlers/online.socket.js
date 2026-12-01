@@ -17,11 +17,11 @@ export const handleOnlineEvents = (socket, io) => {
                 { lv001: userId },
                 { onlineStatus: false },
                 {new: true}
-            ).select('allowAccountDiscovery');
+            ).select('allowAccountDiscovery companyDatabase');
             console.log(`[Ping] User ${userId} đã bị set offline do không ping`);
             // Emit sự kiện userOffline cho tất cả client
-            if (io && updatedUser?.allowAccountDiscovery !== false) {
-                io.emit("userOffline", {
+            if (io && updatedUser?.allowAccountDiscovery !== false && updatedUser?.companyDatabase) {
+                io.to(`company:${updatedUser.companyDatabase}`).emit("userOffline", {
                     userId: userId,
                     lastActive: new Date(),
                     reason: 'no_ping_timeout'
@@ -41,11 +41,11 @@ export const handleOnlineEvents = (socket, io) => {
                     lastActive: new Date()
                 },
                 {new: true}
-            ).select('allowAccountDiscovery');
+            ).select('allowAccountDiscovery companyDatabase');
             setOfflineTimeout();
             
-            if (updatedUser?.allowAccountDiscovery !== false) {
-                io.emit("userOnline", {
+            if (updatedUser?.allowAccountDiscovery !== false && updatedUser?.companyDatabase) {
+                io.to(`company:${updatedUser.companyDatabase}`).emit("userOnline", {
                     userId: userId,
                     lastActive: new Date()
                 });

@@ -1,5 +1,6 @@
 import {createHash, timingSafeEqual} from 'node:crypto';
 import User from '../models/User.js';
+import {normalizeChatApiDomain} from './chatEntitlement.service.js';
 
 const couchBaseUrl = () => String(process.env.COUCHDB_URL || 'http://127.0.0.1:5984').replace(/\/+$/, '');
 const preferredDatabase = () => String(process.env.COUCHDB_DATABASE || '').trim();
@@ -85,17 +86,23 @@ export async function authenticateCouchAccount({username, password}) {
   const documents = (await forEachDatabase(databases, database => getAccountDocument(database, account)))
     .filter(Boolean);
   const suppliedHash = createHash('md5').update(password, 'utf8').digest();
-  const matchingDocument = documents.find(document => {
+  const matchingDocuments = documents.filter(document => {
     const storedHash = String(document.lv005 || '').toLowerCase();
     if (!/^[a-f0-9]{32}$/.test(storedHash)) return false;
     return timingSafeEqual(suppliedHash, Buffer.from(storedHash, 'hex'));
   });
+  const matchingDocument = matchingDocuments[0];
   if (!matchingDocument) return null;
+  const entitlementDomains = matchingDocuments.map(document => normalizeChatApiDomain(document['779']));
+  const chatApiDomain = entitlementDomains.length && entitlementDomains.every(domain => domain === entitlementDomains[0])
+    ? entitlementDomains[0]
+    : '';
 
   return {
     username: account,
     name: String(matchingDocument.lv004 || '').trim() || account,
     companyDatabase: String(matchingDocument.lv670 || '').trim() || null,
+    chatApiDomain: chatApiDomain || null,
   };
 }
 
@@ -126,26 +133,35 @@ export async function syncCouchAccountDirectory() {
     }
     return documents;
   });
-  const uniqueAccounts = new Map();
+  const accountDocuments = new Map();
   for (const {document, database} of documentsByDatabase.flat()) {
     if (!document.lv001 || !document.lv005) continue;
     const username = String(document.lv001);
-    if (uniqueAccounts.has(username)) continue;
-    uniqueAccounts.set(username, {
+    const copies = accountDocuments.get(username) || [];
+    copies.push({document, database});
+    accountDocuments.set(username, copies);
+  }
+  const accounts = [...accountDocuments.entries()].map(([username, copies]) => {
+    const {document, database} = copies[0];
+    const domains = copies.map(({document: copy}) => normalizeChatApiDomain(copy['779']));
+    const chatApiDomain = domains.length && domains.every(domain => domain === domains[0])
+      ? domains[0]
+      : '';
+    return {
       username,
       name: String(document.lv004 || '').trim() || username,
       database,
       companyDatabase: String(document.lv670 || '').trim() || null,
-    });
-  }
-  const accounts = [...uniqueAccounts.values()];
+      chatApiDomain: chatApiDomain || null,
+    };
+  });
 
   const syncedAt = new Date();
-  const operations = accounts.map(({username, name, database, companyDatabase}) => ({
+  const operations = accounts.map(({username, name, database, companyDatabase, chatApiDomain}) => ({
         updateOne: {
           filter: {lv001: username},
           update: {
-            $set: {name, couchDbDatabase: database, companyDatabase, companyDatabaseSyncedAt: syncedAt},
+            $set: {name, couchDbDatabase: database, companyDatabase, chatApiDomain, companyDatabaseSyncedAt: syncedAt},
             $setOnInsert: {
               maNhanVien: `couch:${username}`,
               role: 'user',

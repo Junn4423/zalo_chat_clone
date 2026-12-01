@@ -369,7 +369,7 @@ export default function ChatInfoScreen({navigation, route}: Props) {
     </View>
     {isGroup && <TouchableOpacity accessibilityRole="button" style={styles.preferenceRow} disabled={saving || loading} onPress={() => { void openGroupInvite(); }}>
       <View style={styles.preferenceIcon}><Icon name="qrcode" size={18} color="#2179ee" /></View>
-      <View style={{flex: 1}}><Text style={styles.memberName}>Mời vào nhóm bằng mã QR</Text><Text style={styles.memberMeta}>Người lạ có liên kết cũng có thể tham gia</Text></View>
+      <View style={{flex: 1}}><Text style={styles.memberName}>Mời đồng nghiệp bằng mã QR</Text><Text style={styles.memberMeta}>Chỉ tài khoản cùng công ty mới tham gia được</Text></View>
       {saving ? <ActivityIndicator size="small" color="#2179ee" /> : <Icon name="angle-right" size={22} color="#99a3ae" />}
     </TouchableOpacity>}
     <TouchableOpacity style={styles.preferenceRow} disabled={saving || loading} onPress={openMuteOptions}>

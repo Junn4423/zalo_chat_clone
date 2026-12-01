@@ -1,15 +1,20 @@
 import Friendship from '../models/Friendship.js';
 import User from '../models/User.js';
+import {assertRoomInOneCompany} from './companyPolicy.service.js';
 
 const pairKey = (left, right) => JSON.stringify([String(left), String(right)].sort());
 
 export const assertCanContactInRoom = async (room, senderId, channel = 'messages') => {
-  if (room?.type !== 'one-to-one') return;
+  if (!room) return;
+  await assertRoomInOneCompany(room, senderId);
+  if (room.type === 'group') {
+    return;
+  }
+  if (room.type !== 'one-to-one') return;
 
   const sender = String(senderId);
   const recipientIds = (room.participants || []).map(String).filter(id => id !== sender);
   if (!recipientIds.length) return;
-
   const preferenceField = channel === 'calls' ? 'allowCallsFromNonFriends' : 'allowMessagesFromNonFriends';
   const users = await User.find({lv001: {$in: [sender, ...recipientIds]}}).select(`lv001 ${preferenceField} blockedUsers`).lean();
   const usersById = new Map(users.map(user => [user.lv001, user]));

@@ -3,7 +3,7 @@ import { runWithContext } from "../../utils/context.js";
 import Room from "../../models/Room.js";
 import User from "../../models/User.js";
 import MediaSession from "../../models/MediaSession.js";
-import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
+import {assertChatRoomAccess} from '../../services/chatRoomAccess.service.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -151,7 +151,7 @@ async function handleJoinRoom(socket, io, { roomId, rtpCapabilities, options = {
     }
     
     // Lấy thông tin người dùng
-    await assertHiddenChatRoomAccess({userId: context.userId, roomId, token: hiddenChatAccessToken});
+    await assertChatRoomAccess({userId: context.userId, roomId, token: hiddenChatAccessToken});
     const user = await User.findOne({ lv001: context.userId });
     if (!user) {
       throw new Error("Không tìm thấy thông tin người dùng");

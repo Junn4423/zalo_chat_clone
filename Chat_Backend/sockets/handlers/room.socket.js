@@ -2,6 +2,7 @@ import { createGroupService, getOrCreateOneToOneRoomService } from "../../servic
 import Room from '../../models/Room.js';
 import mongoose from 'mongoose';
 import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
+import {assertRoomInOneCompany} from '../../services/companyPolicy.service.js';
 
 // Đăng ký các sự kiện liên quan đến phòng chat
 export const handleRoomEvents = (socket, io) => {
@@ -9,10 +10,16 @@ export const handleRoomEvents = (socket, io) => {
     socket.on("joinRoom", async (data, callback) => {
         const roomId = data?.roomId;
         try {
-            if (!mongoose.Types.ObjectId.isValid(roomId) || !await Room.exists({_id: roomId, participants: socket.userId, deletedAt: null})) {
+            if (!mongoose.Types.ObjectId.isValid(roomId)) {
                 if (typeof callback === 'function') callback({success: false, error: 'Không có quyền truy cập phòng'});
                 return;
             }
+            const room = await Room.findOne({_id: roomId, participants: socket.userId, deletedAt: null}).select('_id participants').lean();
+            if (!room) {
+                if (typeof callback === 'function') callback({success: false, error: 'Không có quyền truy cập phòng'});
+                return;
+            }
+            await assertRoomInOneCompany(room, socket.userId);
             const hiddenGrant = await assertHiddenChatRoomAccess({
                 userId: socket.userId,
                 roomId,

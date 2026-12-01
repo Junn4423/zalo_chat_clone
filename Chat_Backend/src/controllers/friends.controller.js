@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import Friendship from '../../models/Friendship.js';
 import User from '../../models/User.js';
+import {assertUsersInOneCompany} from '../../services/companyPolicy.service.js';
+import {expectedChatApiDomain} from '../../services/chatEntitlement.service.js';
 
 const pairKey = (a, b) => JSON.stringify([a, b].sort());
 const changed = (req, relationship) => {
@@ -12,9 +14,11 @@ const userView = user => user ? {username: user.lv001, name: user.name, avatar: 
 
 export const listFriends = async (req, res) => {
   try {
+    const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
+    if (!currentUser?.companyDatabase) return res.json({friends: [], incoming: [], outgoing: []});
     const relationships = await Friendship.find({$or: [{requester: req.userId}, {recipient: req.userId}]}).sort({updatedAt: -1}).lean();
     const otherIds = relationships.map(item => item.requester === req.userId ? item.recipient : item.requester);
-    const users = await User.find({lv001: {$in: otherIds}}).select('lv001 name avatar onlineStatus').lean();
+    const users = await User.find({lv001: {$in: otherIds}, companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).select('lv001 name avatar onlineStatus').lean();
     const byId = new Map(users.map(user => [user.lv001, userView(user)]));
     const result = {friends: [], incoming: [], outgoing: []};
     for (const item of relationships) {
@@ -31,14 +35,17 @@ export const discoverUsers = async (req, res) => {
   try {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (q.length > 100) return res.status(400).json({error: 'Từ khóa quá dài'});
-    const filter = {lv001: {$ne: req.userId}, allowAccountDiscovery: {$ne: false}};
+    const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
+    if (!currentUser?.companyDatabase) return res.json({users: []});
+    const filter = {
+      lv001: {$ne: req.userId},
+      allowAccountDiscovery: {$ne: false},
+      companyDatabase: currentUser.companyDatabase,
+      chatApiDomain: expectedChatApiDomain(),
+    };
     if (q) {
       const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [{lv001: {$regex: escaped, $options: 'i'}}, {name: {$regex: escaped, $options: 'i'}}];
-    } else {
-      const currentUser = await User.findOne({lv001: req.userId}).select('couchDbDatabase').lean();
-      if (!currentUser?.couchDbDatabase) return res.json({users: []});
-      filter.couchDbDatabase = currentUser.couchDbDatabase;
     }
     const users = await User.find(filter).select('lv001 name avatar onlineStatus').sort({name: 1, lv001: 1}).limit(50).lean();
     const ids = users.map(user => user.lv001);
@@ -52,9 +59,11 @@ export const requestFriend = async (req, res) => {
   try {
     const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
     if (!username || username === req.userId) return res.status(400).json({error: 'Tài khoản không hợp lệ'});
-    const recipient = await User.findOne({lv001: username}).select('lv001 allowFriendRequests blockedUsers').lean();
+    const recipient = await User.findOne({lv001: username}).select('lv001 companyDatabase allowFriendRequests blockedUsers').lean();
     if (!recipient) return res.status(404).json({error: 'Không tìm thấy người dùng'});
-    const requester = await User.findOne({lv001: req.userId}).select('blockedUsers').lean();
+    const requester = await User.findOne({lv001: req.userId}).select('companyDatabase blockedUsers').lean();
+    try { await assertUsersInOneCompany([req.userId, username]); }
+    catch (error) { return res.status(error.status || 403).json({error: error.message, code: error.code}); }
     if ((recipient.blockedUsers || []).includes(req.userId) || (requester?.blockedUsers || []).includes(username)) {
       return res.status(403).json({error: 'Không thể gửi lời mời khi một người đang chặn người còn lại'});
     }
@@ -83,6 +92,10 @@ export const requestFriend = async (req, res) => {
 export const acceptFriend = async (req, res) => {
   try {
     if (!validId(req.params.id)) return res.status(400).json({error: 'Lời mời không hợp lệ'});
+    const pending = await Friendship.findOne({_id: req.params.id, recipient: req.userId, status: 'pending'}).select('requester').lean();
+    if (!pending) return res.status(404).json({error: 'Friend request not found.'});
+    try { await assertUsersInOneCompany([req.userId, pending.requester]); }
+    catch (error) { return res.status(error.status || 403).json({error: error.message, code: error.code}); }
     const relationship = await Friendship.findOneAndUpdate({_id: req.params.id, recipient: req.userId, status: 'pending'}, {$set: {status: 'accepted'}}, {new: true});
     if (!relationship) return res.status(404).json({error: 'Không tìm thấy lời mời'});
     changed(req, relationship); res.json({success: true});

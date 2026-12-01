@@ -10,6 +10,8 @@ import {createHash, randomBytes} from 'node:crypto';
 import { fileURLToPath } from 'url';
 import GroupInvite from '../models/GroupInvite.js';
 import {ensureCompanyGroupForUser} from './companyGroup.service.js';
+import {assertUsersInOneCompany} from './companyPolicy.service.js';
+import {expectedChatApiDomain} from './chatEntitlement.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +44,7 @@ export const validateGroupParticipantIds = ({memberIds, createdBy, acceptedPairK
 // Tạo phòng 1-1
 export const getOrCreateOneToOneRoomService = async (userId1, userId2) => {
   try {
+    await assertUsersInOneCompany([userId1, userId2]);
     // Kiểm tra user tồn tại
     const [user1, user2] = await Promise.all([
       User.findOne({ lv001: userId1 }),
@@ -72,7 +75,7 @@ export const getOrCreateOneToOneRoomService = async (userId1, userId2) => {
     return room.toObject();
   } catch (error) {
     console.error(`Room Service: Error creating room for users ${userId1}, ${userId2}`, { error: error.message });
-    throw new Error(`Lỗi tạo phòng: ${error.message}`);
+    throw Object.assign(new Error(`Unable to open conversation: ${error.message}`), {status: error.status || 500, code: error.code});
   }
 };
 
@@ -101,6 +104,7 @@ export const createGroupService = async ({tenNhom, thanhVien, groupImage}, creat
     if (users.length !== participants.length) {
       throw Object.assign(new Error('M\u1ed9t ho\u1eb7c nhi\u1ec1u th\u00e0nh vi\u00ean kh\u00f4ng t\u1ed3n t\u1ea1i'), {status: 404});
     }
+    const companyDatabase = await assertUsersInOneCompany(participants);
 
     let groupImagePath = null;
     if (groupImage) {
@@ -120,6 +124,7 @@ export const createGroupService = async ({tenNhom, thanhVien, groupImage}, creat
       participants,
       type: 'group',
       createdBy: creatorId,
+      companyDatabase,
       groupImage: groupImagePath,
       createdAt: new Date(),
     });
@@ -127,7 +132,7 @@ export const createGroupService = async ({tenNhom, thanhVien, groupImage}, creat
     return room.toObject();
   } catch (error) {
     console.error(`Room Service: Error creating group ${tenNhom}`, {error: error.message});
-    throw Object.assign(new Error(`L\u1ed7i t\u1ea1o ph\u00f2ng nh\u00f3m: ${error.message}`), {status: error.status || 500});
+    throw Object.assign(new Error(`L\u1ed7i t\u1ea1o ph\u00f2ng nh\u00f3m: ${error.message}`), {status: error.status || 500, code: error.code});
   }
 };
 
@@ -171,6 +176,7 @@ export const joinGroupByInviteService = async ({token, userId, io}) => {
 
   const currentRoom = await Room.findOne({_id: invite.roomId, type: 'group', deletedAt: null}).select('_id participants').lean();
   if (!currentRoom) throw Object.assign(new Error('Nhóm này không còn tồn tại'), {status: 404});
+  await assertUsersInOneCompany([...(currentRoom.participants || []).map(String), String(userId)]);
   const wasMember = (currentRoom.participants || []).some(id => String(id) === String(userId));
   const room = wasMember
     ? await Room.findById(invite.roomId)
@@ -227,6 +233,7 @@ export const addGroupMembersService = async ({roomId, userId, userIds, io}) => {
 
   const addIds = [...new Set(userIds.map(id => id.trim()))].filter(id => !room.participants.includes(id));
   if (!addIds.length) return {room: room.toObject(), added: []};
+  await assertUsersInOneCompany([...room.participants.map(String), ...addIds, String(userId)]);
   const users = await User.find({lv001: {$in: addIds}}).select('lv001').lean();
   if (users.length !== addIds.length) throw Object.assign(new Error('Một hoặc nhiều tài khoản không tồn tại'), {status: 404});
 
@@ -443,7 +450,12 @@ export const setRoomHiddenService = async ({roomId, userId, hidden, io}) => {
 
 export const getMyHiddenRoomIdsService = async userId => {
   const roomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
-  return roomIds.map(String);
+  const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
+  if (!currentUser?.companyDatabase) return [];
+  const companyUserIds = await User.find({companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).distinct('lv001');
+  const companyIdSet = new Set(companyUserIds.map(String));
+  const rooms = await Room.find({_id: {$in: roomIds}, participants: userId, deletedAt: null}).select('_id participants').lean();
+  return rooms.filter(room => (room.participants || []).every(id => companyIdSet.has(String(id)))).map(room => String(room._id));
 };
 
 export const setRoomMuteService = async ({roomId, userId, muted, mutedUntil, io}) => {
@@ -491,7 +503,7 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
       }
     }
     const hiddenRoomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
-    const rooms = await Room.aggregate([
+    let rooms = await Room.aggregate([
       {
         $match: {
           participants: userId,
@@ -555,6 +567,13 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
         $sort: { hasLastMessage: -1, lastMessageTime: -1 }
       }
     ]);
+
+    const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
+    const companyIds = currentUser?.companyDatabase
+      ? await User.find({companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).distinct('lv001')
+      : [userId];
+    const companyIdSet = new Set([...companyIds.map(String), String(userId)]);
+    rooms = rooms.filter(room => (room.participants || []).every(id => companyIdSet.has(String(id))));
 
     // Fetch preferences, unread counts, and direct-chat profiles in parallel.
     const roomIds = rooms.map(room => room._id);
@@ -634,9 +653,16 @@ export const getMyGroupsService = async (userId) => {
       deletedAt: null,
     });
 
-    if (rooms.length === 0) return [];
+    const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
+    const companyIds = currentUser?.companyDatabase
+      ? await User.find({companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).distinct('lv001')
+      : [userId];
+    const companyIdSet = new Set([...companyIds.map(String), String(userId)]);
+    const internalRooms = rooms.filter(room => (room.participants || []).every(id => companyIdSet.has(String(id))));
 
-    const roomIds = rooms.map(r => r._id);
+    if (internalRooms.length === 0) return [];
+
+    const roomIds = internalRooms.map(r => r._id);
 
     // Lấy tin nhắn cuối cùng cho mỗi room
     const messages = await Message.aggregate([
@@ -656,7 +682,7 @@ export const getMyGroupsService = async (userId) => {
     const userMap = new Map(users.map(u => [u.lv001, u]));
 
     // Ghép dữ liệu
-    const result = rooms.map(r => {
+    const result = internalRooms.map(r => {
       const msg = messages.find(m => m._id.toString() === r._id.toString());
       let lastMessage = null;
 

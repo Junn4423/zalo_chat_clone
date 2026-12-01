@@ -4,10 +4,11 @@ import User from '../../models/User.js';
 import ChatPreference from '../../models/ChatPreference.js';
 import mongoose from 'mongoose';
 import { assertCanContactInRoom } from '../../services/contact-policy.service.js';
-import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
+import {assertChatRoomAccess} from '../../services/chatRoomAccess.service.js';
 import {sendIncomingCallPush} from '../../services/pushNotification.service.js';
 import Call from '../../models/Call.js';
 import {buildPendingCallInvite} from '../../services/callInvitationPayload.js';
+import {assertRoomInOneCompany} from '../../services/companyPolicy.service.js';
 
 // Active WebRTC calls are intentionally process-local. A backend restart drops
 // live signaling state, but invitation state is persisted so background polling
@@ -31,9 +32,18 @@ export const getPendingCallInvites = async userId => {
 
   const roomIds = [...new Set(calls.map(call => String(call.roomId)))];
   const rooms = await Room.find({_id: {$in: roomIds}, participants: id, deletedAt: null})
-    .select('_id type')
+    .select('_id type participants')
     .lean();
-  const roomById = new Map(rooms.map(room => [String(room._id), room]));
+  const eligibleRooms = [];
+  for (const room of rooms) {
+    try {
+      await assertRoomInOneCompany(room, id);
+      eligibleRooms.push(room);
+    } catch {
+      // Ignore invitations left in rooms that are outside this account's company.
+    }
+  }
+  const roomById = new Map(eligibleRooms.map(room => [String(room._id), room]));
   const userIds = [...new Set(calls.flatMap(call => [
     String(call.caller), ...(call.activeMemberIds || []).map(String),
   ]))];
@@ -116,7 +126,7 @@ const hasLiveCallRecord = async call => {
 };
 const ensureHiddenRoomAccess = async (socket, roomId, token) => {
   try {
-    await assertHiddenChatRoomAccess({userId: socket.userId, roomId, token});
+    await assertChatRoomAccess({userId: socket.userId, roomId, token});
     return null;
   } catch (error) {
     socket.emit('call:error', {roomId: String(roomId), error: error.message, status: error.status});

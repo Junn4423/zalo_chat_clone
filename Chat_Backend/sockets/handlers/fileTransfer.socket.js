@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import Message from '../../models/Message.js';
 import Room from '../../models/Room.js';
-import {assertHiddenChatRoomAccess} from '../../services/hiddenChatAccess.js';
+import {assertChatRoomAccess} from '../../services/chatRoomAccess.service.js';
 import {completeOnlineLocalFileTransfer, getOnlineLocalFileTransfer, listOnlineLocalFileTransfers} from '../../services/localFileTransfer.service.js';
 
 const MAX_CHUNK_BASE64_LENGTH = 360_000;
@@ -84,7 +84,7 @@ export function handleFileTransferEvents(socket, io) {
 
       const room = await Room.findOne({_id: roomId, participants: recipientId, deletedAt: null}).select('_id').lean();
       if (!room) throw Object.assign(new Error('Không có quyền truy cập phòng này.'), {status: 403});
-      await assertHiddenChatRoomAccess({userId: recipientId, roomId, token: data.hiddenChatAccessToken});
+      await assertChatRoomAccess({userId: recipientId, roomId, token: data.hiddenChatAccessToken});
 
       let message = await Message.findOne({_id: messageId, roomId, pendingDeliveryTo: recipientId})
         .select('_id userId roomId pendingDeliveryTo fileMeta').lean();
@@ -123,7 +123,7 @@ export function handleFileTransferEvents(socket, io) {
       const room = await Room.findOne({_id: roomId, participants: {$all: [senderId, recipientId]}, deletedAt: null})
         .select('_id').lean();
       if (!room) throw Object.assign(new Error('Không có quyền chuyển file trong phòng này.'), {status: 403});
-      await assertHiddenChatRoomAccess({userId: senderId, roomId, token: data.hiddenChatAccessToken});
+      await assertChatRoomAccess({userId: senderId, roomId, token: data.hiddenChatAccessToken});
 
       let message = await Message.findOne({_id: messageId, roomId, userId: senderId, pendingDeliveryTo: recipientId})
         .select('_id roomId pendingDeliveryTo fileMeta').lean();

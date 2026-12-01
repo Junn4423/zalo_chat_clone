@@ -1,6 +1,7 @@
 import { verifyToken } from "../utils/context.js";
 import { verifyHiddenChatAccessToken } from "../src/token.js";
 import User from "../models/User.js";
+import {CHAT_ACCESS_DENIED_MESSAGE, hasChatEntitlement} from '../services/chatEntitlement.service.js';
 
 /**
  * Middleware bảo vệ các route yêu cầu người dùng đã đăng nhập.
@@ -64,6 +65,10 @@ export const protect = async (req, res, next) => {
       return res.status(401).json({
         error: "Người dùng không tồn tại trong hệ thống",
       });
+    }
+
+    if (!hasChatEntitlement(user.chatApiDomain)) {
+      return res.status(403).json({error: CHAT_ACCESS_DENIED_MESSAGE, code: 'CHAT_ACCESS_DENIED'});
     }
 
     // Gán thông tin user vào req, bao gồm role

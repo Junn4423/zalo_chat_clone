@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import Message from '../../models/Message.js';
 import {serializeGroupPoll, serializeGroupPollDetails, recalculatePollCounts, GROUP_POLL_LIMITS} from '../../services/groupPoll.service.js';
 import {randomUUID} from 'crypto';
+import {assertRoomInOneCompany} from '../../services/companyPolicy.service.js';
 
 function parseReplyToPreview(value) {
   if (!value) return undefined;
@@ -31,6 +32,12 @@ const requireRoom = async (req, res) => {
   const room = await Room.findOne({ _id: roomId, participants: req.userId, deletedAt: null }).lean();
   if (!room) {
     res.status(403).json({ error: 'Bạn không có quyền truy cập phòng này' });
+    return false;
+  }
+  try {
+    await assertRoomInOneCompany(room, req.userId);
+  } catch (error) {
+    res.status(error.status || 403).json({error: error.message, code: error.code});
     return false;
   }
   return true;
@@ -266,6 +273,12 @@ const getMemberRoomForPins = async (req, res) => {
     res.status(403).json({error: 'Bạn không có quyền truy cập phòng này'});
     return null;
   }
+  try {
+    await assertRoomInOneCompany(room, req.userId);
+  } catch (error) {
+    res.status(error.status || 403).json({error: error.message, code: error.code});
+    return null;
+  }
   if (!['group', 'one-to-one'].includes(room.type)) {
     res.status(409).json({error: 'Không thể ghim tin nhắn trong loại cuộc trò chuyện này'});
     return null;
@@ -355,6 +368,12 @@ const getMemberGroupForPolls = async (req, res) => {
   const room = await Room.findOne({_id: roomId, participants: req.userId, deletedAt: null}).lean();
   if (!room) {
     res.status(403).json({error: 'Bạn không có quyền truy cập phòng này'});
+    return null;
+  }
+  try {
+    await assertRoomInOneCompany(room, req.userId);
+  } catch (error) {
+    res.status(error.status || 403).json({error: error.message, code: error.code});
     return null;
   }
   if (room.type !== 'group') {

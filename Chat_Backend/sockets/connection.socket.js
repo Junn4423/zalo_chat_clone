@@ -2,9 +2,10 @@ import Room from "../models/Room.js";
 import User from "../models/User.js";
 import ChatPreference from "../models/ChatPreference.js";
 
-const getVisibleOnlineUserIds = async io => {
+const getVisibleOnlineUserIds = async (io, companyDatabase) => {
+  if (!companyDatabase) return [];
   const connectedIds = [...new Set(Array.from(io.sockets.sockets.values()).map(s => String(s.userId)).filter(Boolean))];
-  const users = await User.find({lv001: {$in: connectedIds}, allowAccountDiscovery: {$ne: false}}).select('lv001').lean();
+  const users = await User.find({lv001: {$in: connectedIds}, allowAccountDiscovery: {$ne: false}, companyDatabase}).select('lv001').lean();
   return users.map(user => user.lv001);
 };
 
@@ -23,6 +24,7 @@ export const handleConnection = (socket, io) => {
   ).then(async (updatedUser) => {
     if (updatedUser) {
       console.log(`User ${userId} is now online`);
+      if (updatedUser.companyDatabase) socket.join(`company:${updatedUser.companyDatabase}`);
 
       // Tự động tạo phòng 1-1 với tất cả user khác nếu chưa có
       // Tự động join các room
@@ -33,11 +35,11 @@ export const handleConnection = (socket, io) => {
       });
 
       // 1. Gửi list online users cho user mới
-      socket.emit("onlineUsers", await getVisibleOnlineUserIds(io));
+      socket.emit("onlineUsers", await getVisibleOnlineUserIds(io, updatedUser.companyDatabase));
 
       // 2. Thông báo cho tất cả user khác (bao gồm cả user mới) về user online
-      if (updatedUser.allowAccountDiscovery !== false) {
-        io.sockets.emit("userOnline", {
+      if (updatedUser.allowAccountDiscovery !== false && updatedUser.companyDatabase) {
+        io.to(`company:${updatedUser.companyDatabase}`).emit("userOnline", {
           userId: userId,
           userInfo: {
             lv001: updatedUser.lv001,
@@ -55,7 +57,8 @@ export const handleConnection = (socket, io) => {
 
   socket.on("getOnlineUsers", async () => {
     try {
-      socket.emit("onlineUsers", await getVisibleOnlineUserIds(io));
+      const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
+      socket.emit("onlineUsers", await getVisibleOnlineUserIds(io, currentUser?.companyDatabase));
     } catch (err) {
       console.error(`Error refreshing online users for ${userId}:`, err);
     }
@@ -103,8 +106,8 @@ export const handleConnection = (socket, io) => {
         console.log(`User ${userId} is now offline (disconnect)`);
 
         // Thông báo cho tất cả user khác về user offline
-        if (updatedUser.allowAccountDiscovery !== false) {
-          io.emit("userOffline", {
+        if (updatedUser.allowAccountDiscovery !== false && updatedUser.companyDatabase) {
+          io.to(`company:${updatedUser.companyDatabase}`).emit("userOffline", {
             userId: userId,
             lastActive: updatedUser.lastActive,
             reason: 'disconnect'

@@ -48,7 +48,7 @@ export default function SearchHeader({
           onChangeText={(text) => {
             setSearchValue?.(text);
           }}
-          placeholder="Tìm bạn bè, tin nhắn..."
+          placeholder="Tìm đồng nghiệp, tin nhắn..."
           placeholderTextColor="rgba(255,255,255,0.8)"
         />
         {RightButtons}
@@ -68,7 +68,7 @@ export default function SearchHeader({
             </TouchableOpacity>
             <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10 }} onPress={() => { setMenuVisible(false); onRightPress && onRightPress('addFriend'); }}>
               <Icon name="user-plus" size={20} color="#2179ee" style={{ marginRight: 12 }} />
-              <Text style={{ fontSize: 16 }}>Thêm bạn</Text>
+              <Text style={{ fontSize: 16 }}>Tìm đồng nghiệp</Text>
             </TouchableOpacity>
             <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10 }} onPress={() => { setMenuVisible(false); onRightPress && onRightPress('createGroup'); }}>
               <Icon name="users" size={20} color="#2179ee" style={{ marginRight: 12 }} />

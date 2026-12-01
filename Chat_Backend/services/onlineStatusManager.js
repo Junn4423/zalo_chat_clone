@@ -1,5 +1,18 @@
 import { cleanupOfflineUsersService } from '../services/user.service.js';
 import { getIO } from '../sockets/init.socket.js';
+import User from '../models/User.js';
+
+const emitCompanyOfflineEvents = async (io, userIds, reason) => {
+  const users = await User.find({lv001: {$in: userIds}}).select('lv001 companyDatabase').lean();
+  for (const user of users) {
+    if (!user.companyDatabase) continue;
+    io.to(`company:${user.companyDatabase}`).emit('userOffline', {
+      userId: user.lv001,
+      lastActive: new Date(),
+      reason,
+    });
+  }
+};
 
 class OnlineStatusManager {
   constructor() {
@@ -27,13 +40,7 @@ class OnlineStatusManager {
           // Emit socket events
           const io = getIO();
           if (io) {
-            result.cleanedUsers.forEach(userId => {
-              io.emit('userOffline', {
-                userId: userId,
-                lastActive: new Date(),
-                reason: 'scheduled_cleanup'
-              });
-            });
+            await emitCompanyOfflineEvents(io, result.cleanedUsers, 'scheduled_cleanup');
           }
         }
       } catch (error) {
@@ -61,13 +68,7 @@ class OnlineStatusManager {
       // Emit socket events
       const io = getIO();
       if (io && result.count > 0) {
-        result.cleanedUsers.forEach(userId => {
-          io.emit('userOffline', {
-            userId: userId,
-            lastActive: new Date(),
-            reason: 'manual_cleanup'
-          });
-        });
+        await emitCompanyOfflineEvents(io, result.cleanedUsers, 'manual_cleanup');
       }
 
       return result;

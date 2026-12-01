@@ -5,6 +5,7 @@ import cookieOptions from '../../config/cookieOptions.js';
 import { getOrCreateOneToOneRoomService } from '../../services/room.service.js';
 import ChatPreference from '../../models/ChatPreference.js';
 import {ensureCompanyGroupForUser, syncCompanyAccountDirectory} from '../../services/companyGroup.service.js';
+import {CHAT_ACCESS_DENIED_MESSAGE, expectedChatApiDomain, hasChatEntitlement} from '../../services/chatEntitlement.service.js';
 
 export const login = async (req, res) => {
   try {
@@ -17,6 +18,9 @@ export const login = async (req, res) => {
     if (!couchAccount) {
       return res.status(401).json({error: 'Invalid username or password'});
     }
+    if (!hasChatEntitlement(couchAccount.chatApiDomain)) {
+      return res.status(403).json({error: CHAT_ACCESS_DENIED_MESSAGE, code: 'CHAT_ACCESS_DENIED'});
+    }
 
     // Copy safe profile fields only; account hashes and tenant DB credentials
     // remain inside CouchDB and are never returned to the app.
@@ -27,6 +31,7 @@ export const login = async (req, res) => {
         $set: {
           name: couchAccount.name,
           companyDatabase: couchAccount.companyDatabase || null,
+          chatApiDomain: couchAccount.chatApiDomain,
           companyDatabaseSyncedAt: new Date(),
           onlineStatus: true,
           lastActive: new Date(),
@@ -52,11 +57,14 @@ export const login = async (req, res) => {
         triggeredBy: couchAccount.username,
         syncResult: {totalUsers: syncResult.totalAccounts},
       });
-      const otherUserIds = [...new Set(
+      const connectedUserIds = [...new Set(
         Array.from(io.sockets.sockets.values())
           .map(socket => String(socket.userId || ''))
           .filter(userId => userId && userId !== couchAccount.username),
       )];
+      const otherUserIds = couchAccount.companyDatabase && connectedUserIds.length
+        ? await User.find({lv001: {$in: connectedUserIds}, companyDatabase: couchAccount.companyDatabase}).distinct('lv001')
+        : [];
       for (const otherUserId of otherUserIds) {
         const room = await getOrCreateOneToOneRoomService(couchAccount.username, otherUserId);
         const userSockets = Array.from(io.sockets.sockets.values())
@@ -84,6 +92,7 @@ export const login = async (req, res) => {
       },
       token,
       role: mongoUser.role,
+      serviceUrl: expectedChatApiDomain(),
     });
   } catch (error) {
     const status = error.statusCode || 500;

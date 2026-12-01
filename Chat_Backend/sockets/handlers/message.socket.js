@@ -3,7 +3,7 @@ import Room from "../../models/Room.js";
 import { runWithContext } from "../../utils/context.js";
 import Message from "../../models/Message.js";
 import {normalizeLocationPayload} from "../../services/liveLocation.service.js";
-import {assertHiddenChatRoomAccess} from "../../services/hiddenChatAccess.js";
+import {assertChatRoomAccess} from "../../services/chatRoomAccess.service.js";
 import {deliverPendingMessages, acknowledgeMessageDelivery} from "../../services/relayDelivery.service.js";
 
 const MAX_LOCAL_ATTACHMENT_BYTES = 100 * 1024 * 1024;
@@ -54,7 +54,7 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
 
     const room = await Room.findById(roomId);
     if (!room || room.deletedAt || !room.participants.includes(context.userId)) throw new Error('Không có quyền gửi tin nhắn vào phòng này');
-    await assertHiddenChatRoomAccess({userId: context.userId, roomId, token: hiddenChatAccessToken});
+    await assertChatRoomAccess({userId: context.userId, roomId, token: hiddenChatAccessToken});
     const idempotencyKey = typeof clientMessageId === 'string' ? clientMessageId.trim() : '';
     if (clientMessageId !== undefined && (!idempotencyKey || idempotencyKey.length > 100)) {
       throw new Error('Invalid clientMessageId');
@@ -137,7 +137,7 @@ async function handleMarkAsRead(socket, io, { messageId, roomId, hiddenChatAcces
       throw new Error("Không có quyền truy cập phòng này");
     }
 
-    await assertHiddenChatRoomAccess({userId: context.userId, roomId, token: hiddenChatAccessToken});
+    await assertChatRoomAccess({userId: context.userId, roomId, token: hiddenChatAccessToken});
     if (messageId) {
       const targetMessage = await Message.findOne({ _id: messageId, roomId }).select("_id").lean();
       if (!targetMessage) throw new Error("Tin nhắn không tồn tại trong phòng này");
@@ -179,7 +179,7 @@ async function handleGetMessageReadStatus(socket, { messageId, roomId, hiddenCha
     const room = await Room.findOne({ _id: roomId, deletedAt: null, participants: userId }).select("_id participants").lean();
     if (!room) throw new Error("Không có quyền truy cập phòng này");
 
-    await assertHiddenChatRoomAccess({userId, roomId, token: hiddenChatAccessToken});
+    await assertChatRoomAccess({userId, roomId, token: hiddenChatAccessToken});
     const message = await Message.findOne({ _id: messageId, roomId }).select("userId readBy").lean();
     if (!message) throw new Error("Tin nhắn không tồn tại trong phòng này");
 
@@ -206,7 +206,7 @@ async function handleUpdateMessageStatus(socket, io, { messageId, roomId, status
     if (!userId || !roomId || !messageId) throw new Error("Missing message information");
     const room = await Room.findOne({_id: roomId, deletedAt: null, participants: userId}).select('_id').lean();
     if (!room) throw new Error('Room access denied');
-    await assertHiddenChatRoomAccess({userId, roomId, token: hiddenChatAccessToken});
+    await assertChatRoomAccess({userId, roomId, token: hiddenChatAccessToken});
     const updated = await Message.findOneAndUpdate({ _id: messageId, roomId }, { status }, {new: true}).select('_id').lean();
     if (!updated) throw new Error('Message not found in room');
     io.to(roomId).emit("messageStatusUpdated", { messageId, status });
@@ -229,7 +229,7 @@ async function handleGetUnreadCount(socket, io, { roomId, requestId, hiddenChatA
 
     const room = await Room.findOne({_id: roomId, deletedAt: null, participants: context.userId}).select('_id').lean();
     if (!room) throw new Error('Room access denied');
-    await assertHiddenChatRoomAccess({userId: context.userId, roomId, token: hiddenChatAccessToken});
+    await assertChatRoomAccess({userId: context.userId, roomId, token: hiddenChatAccessToken});
     const unreadCount = await getUnreadMessagesCount(roomId, context.userId);
     socket.emit("unreadCountResponse", {
       roomId,
@@ -249,7 +249,7 @@ async function handleTypingState(socket, data, active) {
     if (!userId || !roomId) return;
     const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id').lean();
     if (!room) return;
-    await assertHiddenChatRoomAccess({userId, roomId, token: data?.hiddenChatAccessToken});
+    await assertChatRoomAccess({userId, roomId, token: data?.hiddenChatAccessToken});
     socket.to(String(room._id)).emit(active ? 'userTyping' : 'userStoppedTyping', {
       roomId: String(room._id),
       userId: String(userId),

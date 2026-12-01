@@ -1,6 +1,7 @@
 import Room from '../models/Room.js';
 import User from '../models/User.js';
 import {syncCouchAccountDirectory} from './couchAuth.service.js';
+import {expectedChatApiDomain} from './chatEntitlement.service.js';
 
 export const COMPANY_GROUP_NAME = 'Nhóm công ty';
 export const COMPANY_GROUP_DESCRIPTION = 'Đây là nhóm mặc định được hệ thống tạo dành cho các tài khoản thuộc cùng công ty.';
@@ -52,7 +53,7 @@ export async function ensureCompanyGroupForUser(userId, {companyDatabase: truste
   const companyDatabase = normalizeCompanyDatabase(user?.companyDatabase);
   if (!companyDatabase) return null;
 
-  const companyUsers = await User.find({companyDatabase}).select('lv001').lean();
+  const companyUsers = await User.find({companyDatabase, chatApiDomain: expectedChatApiDomain()}).select('lv001').lean();
   const participants = companyGroupParticipants(companyUsers.map(item => item.lv001), currentId);
   const update = {
     $set: {

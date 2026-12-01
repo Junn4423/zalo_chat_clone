@@ -6,8 +6,9 @@ import Message from '../models/Message.js';
 import Room from '../models/Room.js';
 import User from '../models/User.js';
 import ChatPreference from '../models/ChatPreference.js';
-import {assertHiddenChatRoomAccess} from './hiddenChatAccess.js';
+import {assertChatRoomAccess} from './chatRoomAccess.service.js';
 import {serializeGroupPoll} from './groupPoll.service.js';
+import {assertRoomInOneCompany} from './companyPolicy.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -51,23 +52,42 @@ export async function deliverPendingMessages(socket, {roomId, hiddenChatAccessTo
   const filter = {pendingDeliveryTo: userId};
   if (roomId) {
     if (!mongoose.Types.ObjectId.isValid(String(roomId))) throw Object.assign(new Error('roomId không hợp lệ'), {status: 400});
-    const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id').lean();
+    const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id participants').lean();
     if (!room) throw Object.assign(new Error('Không có quyền truy cập phòng này'), {status: 403});
-    await assertHiddenChatRoomAccess({userId, roomId, token: hiddenChatAccessToken});
+    await assertRoomInOneCompany(room, userId);
+    await assertChatRoomAccess({userId, roomId, token: hiddenChatAccessToken});
     if (!socket.rooms.has(String(roomId))) throw Object.assign(new Error('Hãy tham gia phòng chat trước'), {status: 403});
     filter.roomId = roomId;
   } else {
     const hiddenRoomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
     const visibleRooms = await Room.find({participants: userId, deletedAt: null, _id: {$nin: hiddenRoomIds}}).distinct('_id');
-    filter.roomId = {$in: visibleRooms};
+    const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
+    const companyUserIds = currentUser?.companyDatabase
+      ? await User.find({companyDatabase: currentUser.companyDatabase}).distinct('lv001')
+      : [];
+    const companyIdSet = new Set(companyUserIds.map(String));
+    const internalRooms = await Room.find({_id: {$in: visibleRooms}}).select('_id participants').lean();
+    filter.roomId = {$in: internalRooms
+      .filter(room => (room.participants || []).every(id => companyIdSet.has(String(id))))
+      .map(room => room._id)};
   }
 
   const queued = await Message.find(filter).sort({timestamp: 1, _id: 1}).limit(500).select('+poll.ballots').lean();
   const queuedRooms = [...new Set(queued.map(message => String(message.roomId)))];
-  const rooms = await Room.find({_id: {$in: queuedRooms}}).select('_id type').lean();
+  const rooms = await Room.find({_id: {$in: queuedRooms}}).select('_id type participants').lean();
+  const eligibleRoomIds = new Set();
+  for (const room of rooms) {
+    try {
+      await assertRoomInOneCompany(room, userId);
+      eligibleRoomIds.add(String(room._id));
+    } catch {
+      // Do not deliver queued messages from a room outside the recipient's company.
+    }
+  }
   const roomTypeById = new Map(rooms.map(room => [String(room._id), room.type]));
   for (const message of queued) {
     const roomIdString = String(message.roomId);
+    if (!eligibleRoomIds.has(roomIdString)) continue;
     const recipientMessage = message.type === 'poll' && message.poll
       ? {...message, poll: serializeGroupPoll(message.poll, userId)}
       : message;
@@ -94,9 +114,10 @@ export async function acknowledgeMessageDelivery({userId, roomId, messageId, hid
   if (!normalizedUserId || !roomId || !mongoose.Types.ObjectId.isValid(String(messageId))) {
     throw Object.assign(new Error('Thông tin xác nhận giao nhận không hợp lệ'), {status: 400});
   }
-  const room = await Room.findOne({_id: roomId, participants: normalizedUserId, deletedAt: null}).select('_id').lean();
+  const room = await Room.findOne({_id: roomId, participants: normalizedUserId, deletedAt: null}).select('_id participants').lean();
   if (!room) throw Object.assign(new Error('Không có quyền truy cập phòng này'), {status: 403});
-  await assertHiddenChatRoomAccess({userId: normalizedUserId, roomId, token: hiddenChatAccessToken});
+  await assertRoomInOneCompany(room, normalizedUserId);
+  await assertChatRoomAccess({userId: normalizedUserId, roomId, token: hiddenChatAccessToken});
 
   const updated = await Message.findOneAndUpdate(
     {_id: messageId, roomId, pendingDeliveryTo: normalizedUserId},

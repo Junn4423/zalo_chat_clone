@@ -39,7 +39,7 @@ export default function FriendInviteModal({visible, username, onClose}: Props) {
           <View style={styles.header}>
             <View style={styles.titleGroup}>
               <Text style={styles.title}>Mã QR kết bạn</Text>
-              <Text style={styles.subtitle}>Quét mã hoặc chia sẻ liên kết để tìm đúng tài khoản</Text>
+              <Text style={styles.subtitle}>Chỉ đồng nghiệp cùng công ty mới có thể kết bạn qua mã này</Text>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Đóng mã QR" onPress={onClose} style={styles.close}>
               <Icon name="times" size={18} color="#66727e" />
@@ -60,7 +60,7 @@ export default function FriendInviteModal({visible, username, onClose}: Props) {
             <Icon name="share-alt" size={16} color="#fff" />
             <Text style={styles.shareText}>Chia sẻ liên kết</Text>
           </TouchableOpacity>
-          <Text style={styles.privacyNote}>Người nhận vẫn cần xác nhận lời mời kết bạn trong ứng dụng.</Text>
+          <Text style={styles.privacyNote}>Người nhận cùng công ty vẫn cần xác nhận lời mời kết bạn trong ứng dụng.</Text>
         </View>
       </View>
     </Modal>

@@ -5,6 +5,7 @@ import ChatPreference from '../../models/ChatPreference.js';
 import {syncCouchAccountDirectory} from '../../services/couchAuth.service.js';
 import {generateHiddenChatAccessToken} from '../token.js';
 import {hashHiddenChatPin, isValidHiddenChatPin, verifyHiddenChatPin} from '../../services/hiddenChatSecurity.js';
+import {expectedChatApiDomain, hasChatEntitlement} from '../../services/chatEntitlement.service.js';
 import {
   getOnlineUsersListService,
   getAllUsersWithStatusService,
@@ -184,12 +185,13 @@ export const updatePrivacySettings = async (req, res) => {
       }
     }
     if (!Object.keys(updates).length) return res.status(400).json({error: 'Không có cài đặt nào để cập nhật'});
-    const user = await User.findOneAndUpdate({lv001: req.userId}, {$set: updates}, {new: true, runValidators: true}).select('allowAccountDiscovery allowFriendRequests allowMessagesFromNonFriends allowCallsFromNonFriends onlineStatus lastActive').lean();
+    const user = await User.findOneAndUpdate({lv001: req.userId}, {$set: updates}, {new: true, runValidators: true}).select('allowAccountDiscovery allowFriendRequests allowMessagesFromNonFriends allowCallsFromNonFriends onlineStatus lastActive companyDatabase').lean();
     if (user && Object.prototype.hasOwnProperty.call(updates, 'allowAccountDiscovery')) {
       const io = req.app.get('io');
       if (io) {
-        if (user.allowAccountDiscovery === false) io.emit('userOffline', {userId: req.userId, lastActive: user.lastActive, reason: 'privacy'});
-        else if (user.onlineStatus) io.emit('userOnline', {userId: req.userId, lastActive: user.lastActive});
+        const audience = user.companyDatabase ? io.to(`company:${user.companyDatabase}`) : null;
+        if (user.allowAccountDiscovery === false) audience?.emit('userOffline', {userId: req.userId, lastActive: user.lastActive, reason: 'privacy'});
+        else if (user.onlineStatus) audience?.emit('userOnline', {userId: req.userId, lastActive: user.lastActive});
       }
     }
     if (!user) return res.status(404).json({error: 'Không tìm thấy người dùng'});
@@ -265,9 +267,13 @@ export const getOnlineUsers = async (req, res) => {
 export const getNhanVien = async (req, res) => {
   try {
     await syncCouchAccountDirectory();
+    const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
+    if (!currentUser?.companyDatabase) return res.json([]);
     const users = await User.find({
       lv001: {$ne: req.userId},
       allowAccountDiscovery: {$ne: false},
+      companyDatabase: currentUser.companyDatabase,
+      chatApiDomain: expectedChatApiDomain(),
     }).select('_id lv001 maNhanVien name avatar lastActive').lean();
     const rooms = await Room.find({type: 'one-to-one', participants: req.userId})
       .select('_id participants').lean();
@@ -308,11 +314,15 @@ export const getNhanVienId = async (req, res) => {
     if (!targetId) return res.status(400).json({error: 'Tài khoản không hợp lệ'});
     await syncCouchAccountDirectory();
     const target = await User.findOne({lv001: targetId})
-      .select('_id lv001 maNhanVien name avatar allowAccountDiscovery').lean();
+      .select('_id lv001 maNhanVien name avatar allowAccountDiscovery companyDatabase chatApiDomain').lean();
     if (targetId !== req.userId && target?.allowAccountDiscovery === false) {
       return res.status(404).json({error: 'Không tìm thấy nhân viên'});
     }
     if (!target) return res.status(404).json({error: 'Không tìm thấy tài khoản'});
+    const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
+    if (targetId !== req.userId && (!currentUser?.companyDatabase || target.companyDatabase !== currentUser.companyDatabase || !hasChatEntitlement(target.chatApiDomain))) {
+      return res.status(404).json({error: 'Only colleagues from your company are discoverable.'});
+    }
     res.json({
       maNhanVien: target.maNhanVien || `couch:${target.lv001}`,
       tenNhanVien: target.name || target.lv001,
@@ -330,7 +340,8 @@ export const getNhanVienId = async (req, res) => {
 
 export const getOnlineUsersList = async (req, res) => {
   try {
-    const onlineUsers = await getOnlineUsersListService();
+    const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
+    const onlineUsers = await getOnlineUsersListService(currentUser?.companyDatabase);
     res.json({
       success: true,
       count: onlineUsers.length,
@@ -346,7 +357,8 @@ export const getOnlineUsersList = async (req, res) => {
 
 export const getAllUsersWithStatus = async (req, res) => {
   try {
-    const allUsers = await getAllUsersWithStatusService();
+    const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
+    const allUsers = await getAllUsersWithStatusService(currentUser?.companyDatabase);
     const onlineCount = allUsers.filter(user => user.onlineStatus).length;
     const offlineCount = allUsers.length - onlineCount;
 
@@ -369,6 +381,10 @@ export const getUserOnlineStatus = async (req, res) => {
   try {
     const { userId } = req.params;
     const user = await getUserOnlineStatusService(userId);
+    const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
+    if (userId !== req.userId && (!currentUser?.companyDatabase || user.companyDatabase !== currentUser.companyDatabase || !hasChatEntitlement(user.chatApiDomain))) {
+      return res.status(404).json({success: false, error: 'Không tìm thấy người dùng'});
+    }
     if (userId !== req.userId && user.allowAccountDiscovery === false) {
       return res.status(404).json({success: false, error: 'Không tìm thấy người dùng'});
     }
@@ -408,8 +424,9 @@ export const updateUserOnlineStatus = async (req, res) => {
 
     // Emit socket event để thông báo cho các clients khác
     const io = req.app.get('io');
-    if (io && updatedUser.allowAccountDiscovery !== false) {
-      if (isOnline) io.emit('userOnline', {
+    if (io && updatedUser.allowAccountDiscovery !== false && updatedUser.companyDatabase) {
+      const audience = io.to(`company:${updatedUser.companyDatabase}`);
+      if (isOnline) audience.emit('userOnline', {
         userId: userId,
         userInfo: {
           lv001: updatedUser.lv001,
@@ -419,7 +436,7 @@ export const updateUserOnlineStatus = async (req, res) => {
           lastActive: updatedUser.lastActive
         }
       });
-      else io.emit('userOffline', {
+      else audience.emit('userOffline', {
         userId: userId,
         lastActive: updatedUser.lastActive,
         reason: 'manual_update'
@@ -450,13 +467,14 @@ export const cleanupOfflineUsers = async (req, res) => {
     // Emit socket events cho các users đã được cleanup
     const io = req.app.get('io');
     if (result.cleanedUsers.length > 0) {
-      result.cleanedUsers.forEach(userId => {
-        io.emit('userOffline', {
-          userId: userId,
+      const users = await User.find({lv001: {$in: result.cleanedUsers}}).select('lv001 companyDatabase').lean();
+      for (const user of users) {
+        if (user.companyDatabase) io?.to(`company:${user.companyDatabase}`).emit('userOffline', {
+          userId: user.lv001,
           lastActive: new Date(),
-          reason: 'cleanup'
+          reason: 'cleanup',
         });
-      });
+      }
     }
 
     res.json({

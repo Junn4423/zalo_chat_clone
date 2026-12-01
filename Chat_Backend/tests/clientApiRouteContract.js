@@ -4,6 +4,9 @@ const userId = 'qa-user';
 const sessionId = 'qa_session_12345';
 
 export const protectedClientRoutes = [
+  ['POST', '/api/auth/logout'],
+  ['POST', '/api/user/push-token'],
+  ['DELETE', '/api/user/push-token'],
   ['POST', '/api/auth/sync-users'],
   ['GET', `/api/chat/get?roomId=${roomId}`],
   ['GET', `/api/chat/get-latest?roomId=${roomId}`],

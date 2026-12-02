@@ -46,6 +46,10 @@ function safeFileName(value?: string) {
 }
 
 function canonicalUrl(value: string) {
+  // Custom schemes such as mobilechat-file://<transferId> identify a local file.
+  // URL.pathname is empty for these host-only URLs, so path-only normalization
+  // would make every local attachment share the same cache key.
+  if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^https?:/i.test(value)) return value;
   try {
     const url = new URL(value, API_ORIGIN);
     let pathname = url.pathname;

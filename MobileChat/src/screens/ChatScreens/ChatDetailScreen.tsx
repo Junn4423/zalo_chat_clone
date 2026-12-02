@@ -22,11 +22,15 @@ import type {OutboxMessage} from '../../services/ChatAPI/outbox';
 import {uploadInChunks} from '../../utils/uploadInChunks';
 import {clearHiddenChatAccessToken, getHiddenChatAccessToken, setHiddenChatAccessToken} from '../../services/hiddenChatAccess';
 import {API_ORIGIN} from '../../contents/Api_URL';
-import {cacheMessageMedia, hasUncachedMedia, keepPickedAttachmentLocal, type MediaMessage} from '../../services/ChatAPI/localMedia';
+import {cacheMessageMedia, getLocalMediaUri, hasUncachedMedia, keepPickedAttachmentLocal, type MediaMessage} from '../../services/ChatAPI/localMedia';
 import {openAttachment} from '../../services/ChatAPI/openAttachment';
 
 const resolveApiAssetUrl = (value?: string | null) => {
   if (!value) return '';
+  if (/^mobilechat-file:/i.test(value)) {
+    const accountId = String(useAuthStore.getState().auth?.user?.username || '');
+    return getLocalMediaUri(accountId, value) || '';
+  }
   if (/^(https?:|file:|content:|data:)/i.test(value)) return value;
   return `${API_ORIGIN}/${value.replace(/^\/+/, '')}`;
 };

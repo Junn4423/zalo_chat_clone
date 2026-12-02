@@ -317,6 +317,8 @@ export const connectSocket = (
       const imported = {...message, roomId, from: String(message.userId || message.from || ''), deviceSyncImport: true};
       localReceiveMessageListeners.forEach(listener => listener(imported));
       if (message?._id) localMediaReadyListeners.forEach(listener => listener({roomId, messageId: String(message._id)}));
+    }, (roomId, messageId) => {
+      localMediaReadyListeners.forEach(listener => listener({roomId, messageId}));
     });
     createdSocket.on('receiveMessage', message => {
       if (socket === createdSocket && outboxAccountId === accountId) {

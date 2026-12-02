@@ -20,8 +20,8 @@
     "desktopSha256": "60a8867511f8bf1bd65774e381718d043ff535fe92cbd1d7801b36503fad835b"
   },
   "screens/ChatScreens/ChatDetailScreen.tsx": {
-    "reason": "Resolves local IndexedDB files and adds browser voice, location, and attachment handling.",
-    "mobileSha256": "2aef1fb4307180c062a8d78de2ea33d710887f41deed291494dfa142fc1a153b",
+    "reason": "Resolves local IndexedDB files including mobilechat-file media URIs, and adds browser voice, location, and attachment handling.",
+    "mobileSha256": "c345a306b6331a7d29a935b19b5e3475ea1fab038a30ed82b0235313ca368456",
     "desktopSha256": "14d477257370640351da55ff1906980bb0b4a9f4e27dfc7e4deb5c28e9368745"
   },
   "screens/ChatScreens/ChatListScreen.tsx": {
@@ -50,9 +50,9 @@
     "desktopSha256": "e4e2d7b720bc59a1b1ad7a582bec650bec867ddee3a7c0f621ab3df125127c99"
   },
   "services/ChatAPI/localMedia.ts": {
-    "reason": "Persists browser-picked and received media in Desktop IndexedDB/app data.",
-    "mobileSha256": "40c31bec822bc0959a46eabf085ec23b94ef3158eb4a0e4277e67384d697ed60",
-    "desktopSha256": "44ddb9d7e465217f35220c7fb908fb65959491fbe78444a76162a2ab255f3647"
+    "reason": "Persists browser-picked and received media in Desktop IndexedDB/app data; keeps custom local media URIs distinct in the cache index.",
+    "mobileSha256": "49307b2bccc0d0e9b5b4beb9482522e5c0cff4d1741571a0c0df91c2bf87f446",
+    "desktopSha256": "84e7c9acf9d034eaa4fb4f40279c8eac6bad465d4822f5a0793dccb93ead5520"
   },
   "services/UserAPI/api.ts": {
     "reason": "Converts browser-selected avatars to multipart File uploads.",

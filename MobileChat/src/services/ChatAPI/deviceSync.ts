@@ -162,7 +162,9 @@ function stableRows(accountId: string) {
     for (const message of loadRoomMessages(accountId, roomId)) {
       const id = String(message?._id || message?.clientMessageId || '');
       if (!id) continue;
-      rows.push({roomId, message: stripLocalUris({...message, roomId})});
+      // Keep local URIs while preparing the sender's media index. They are
+      // stripped only from the message payload sent to the other device.
+      rows.push({roomId, message: {...message, roomId}});
     }
   }
   return rows;
@@ -366,7 +368,12 @@ async function runSyncSession(socket: Socket, sessionId: string, accountId: stri
   }
 }
 
-export function attachDeviceSyncSocket(socket: Socket, accountId: string, onImportedMessage?: (roomId: string, message: any) => void) {
+export function attachDeviceSyncSocket(
+  socket: Socket,
+  accountId: string,
+  onImportedMessage?: (roomId: string, message: any) => void,
+  onImportedMediaReady?: (roomId: string, messageId: string) => void,
+) {
   activeSocket = socket;
   activeAccountId = accountId;
   importMessage = onImportedMessage;
@@ -434,6 +441,14 @@ export function attachDeviceSyncSocket(socket: Socket, accountId: string, onImpo
         const originalUrl = String(payload.originalFileUrl || '');
         rememberLocalMedia(accountId, originalUrl, transfer.localUri);
         updateCachedMediaLocalUri(accountId, originalUrl, transfer.localUri);
+        for (const roomId of loadCachedRoomIds(accountId)) {
+          for (const message of loadRoomMessages(accountId, roomId)) {
+            if (attachments(message).some((item: any) => String(item?.fileUrl || '') === originalUrl)) {
+              const messageId = String(message?._id || message?.clientMessageId || '');
+              if (messageId) onImportedMediaReady?.(roomId, messageId);
+            }
+          }
+        }
       }
       acknowledge?.({success: true, complete: transfer.complete});
     } catch (error: any) { acknowledge?.({success: false, error: error?.message || 'Không lưu được file trên thiết bị.'}); }

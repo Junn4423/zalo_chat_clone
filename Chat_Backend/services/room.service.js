@@ -10,7 +10,7 @@ import {createHash, randomBytes} from 'node:crypto';
 import { fileURLToPath } from 'url';
 import GroupInvite from '../models/GroupInvite.js';
 import {ensureCompanyGroupForUser} from './companyGroup.service.js';
-import {assertUsersInOneCompany} from './companyPolicy.service.js';
+import {assertRoomInOneCompany, assertUsersInOneCompany} from './companyPolicy.service.js';
 import {expectedChatApiDomain} from './chatEntitlement.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -422,7 +422,7 @@ export const getRoomPreferenceService = async (roomId, userId) => {
 
 export const deleteConversationForMeService = async ({roomId, userId, io}) => {
   if (!mongoose.Types.ObjectId.isValid(roomId)) throw Object.assign(new Error('Cuộc trò chuyện không hợp lệ'), {status: 400});
-  const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id').lean();
+  const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id participants').lean();
   if (!room) throw Object.assign(new Error('Không tìm thấy cuộc trò chuyện'), {status: 404});
   await assertRoomInOneCompany(room, userId);
   const deletedForMeAt = new Date();

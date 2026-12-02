@@ -9,7 +9,7 @@ import {MainTabsParamList} from '../../types/navigation';
 import {API_ORIGIN} from '../../contents/Api_URL';
 import {useAuthStore} from '../../auth/store/login.store';
 import {cacheMessageMedia, getLocalMediaUri, type MediaMessage} from '../../services/ChatAPI/localMedia';
-import {loadRoomMessages} from '../../services/ChatAPI/offlineCache';
+import {filterMessagesHiddenOnThisDevice, loadRoomMessages} from '../../services/ChatAPI/offlineCache';
 import {openAttachment} from '../../services/ChatAPI/openAttachment';
 
 type Props = StackScreenProps<MainTabsParamList, 'SharedItems'>;
@@ -36,10 +36,10 @@ const mergeItems = (...groups: SharedMessage[][]) => {
 };
 const getLocalItems = (username: string | undefined, roomId: string, kind: Kind): SharedMessage[] => {
   if (!username) return [];
-  const cached = loadRoomMessages(username, roomId);
+  const cached = filterMessagesHiddenOnThisDevice(username, roomId, loadRoomMessages(username, roomId));
   const output: SharedMessage[] = [];
   for (const message of cached) {
-    if (message?.deletedAt || (Array.isArray(message?.deletedFor) && message.deletedFor.includes(username))) continue;
+    if (message?.deletedAt) continue;
     const base = {
       _id: String(message?._id || ''),
       userId: String(message?.userId || message?.senderId || ''),
@@ -88,7 +88,8 @@ export default function SharedItemsScreen({route}: Props) {
         data = {messages: [], page: targetPage, hasMore: false};
       }
       if (request.current !== id) return;
-      setItems(previous => targetPage === 1 ? mergeItems(localItems, data.messages) : mergeItems(previous, localItems, data.messages));
+      const visibleRemoteItems = filterMessagesHiddenOnThisDevice(String(auth?.user?.username || ''), route.params.chatId, data.messages);
+      setItems(previous => targetPage === 1 ? mergeItems(localItems, visibleRemoteItems) : mergeItems(previous, localItems, visibleRemoteItems));
       const accountId = String(auth?.user?.username || '');
       if (accountId && auth?.token) {
         void Promise.all(data.messages.map(message => cacheMessageMedia(accountId, message as MediaMessage, auth.token)))

@@ -20,24 +20,24 @@
     "desktopSha256": "60a8867511f8bf1bd65774e381718d043ff535fe92cbd1d7801b36503fad835b"
   },
   "screens/ChatScreens/ChatDetailScreen.tsx": {
-    "reason": "Retains local history when another device dismisses a conversation; Desktop also resolves IndexedDB attachments and adds browser voice, location, and attachment handling.",
-    "mobileSha256": "dbc263feb4548d444f7f9848781eb57b08f69bc684960f7f5a5cb7ee84bec928",
-    "desktopSha256": "29a48acb29499643e63e282f1dbf74a333cb12dcec46bf08d9ff13f5fd800cb5"
+    "reason": "Keeps message hide preferences per device, preserves raw rows for sync, redacts recalled tombstones, and retains existing Desktop media, voice, location, and attachment adapters.",
+    "mobileSha256": "336e73830d20c15b72b7d7691d9850bfde7dc0ee5d5ad04338d6e069b0057a41",
+    "desktopSha256": "8714c535b952d1aa9efd107f2ffa6104449d85b2195784f860d6f400d5513c58"
   },
   "screens/ChatScreens/ChatListScreen.tsx": {
-    "reason": "Implements per-device conversation dismissal without deleting cached history; Desktop also adds context-menu actions, notifications, and route metadata.",
-    "mobileSha256": "a8dfddcc2009ec5bf618617151f9dccedc1eb2c237975adac5280799d1aa13c4",
-    "desktopSha256": "b5b07262bfdeb5e516edfc508a82681e61a4aab49d188ee7c9c1de394937cda2"
+    "reason": "Filters per-device hidden messages from conversation previews, persists global recall tombstones from realtime events, and retains Desktop-specific conversation dismissal and platform actions.",
+    "mobileSha256": "a14f696a06ca70779790d8eba3d1bd6bc9212c8f9d5472c138557dcd16d1d6e9",
+    "desktopSha256": "b01a4ac2c73828c9d9bf22513a4fbf7c036011e7f9fcedaf662522beb9439458"
   },
   "screens/ChatScreens/SearchMessagesScreen.tsx": {
-    "reason": "Opens local desktop attachments with the stored local path and auth header.",
-    "mobileSha256": "183c85e2dc04b35fd2b836ce43c1a83e318f87078a28bbac3cda2593c7fdee52",
-    "desktopSha256": "91aa1057ade7f6a949d9aae95ddd32004ad25aca1133528d55d49282bc33e31a"
+    "reason": "Filters per-device hidden messages from search results while retaining the Desktop local attachment opener.",
+    "mobileSha256": "92d205b75ff6f0198ff5def8f9a6ddc08c36491fd7cc9cb1a18133d4637b5c9f",
+    "desktopSha256": "077cf5bcafd0d269456ca95fef4dd7539fa8bab28d71e645e697abe5d8da03b9"
   },
   "screens/ChatScreens/SharedItemsScreen.tsx": {
-    "reason": "Resolves local desktop attachment paths for shared items.",
-    "mobileSha256": "48d9b1ad07720f8c07d38bb82a0dd1d94feec2162b99477bc86ece62bcc8992a",
-    "desktopSha256": "fee974e6243dd95ea58f80710796f3ba0293120c2caacef6ff3c949affbd6cdc"
+    "reason": "Filters per-device hidden messages from shared media, files, and links while retaining Desktop local attachment resolution.",
+    "mobileSha256": "405a79589484d12fd68a43adfb31219ef9c7e4290d3432e239e84a7c9cf1a474",
+    "desktopSha256": "e3a433d6bfa71d878b3b1635d26966b104fa58a00f6d0321813855e9abe1bb4b"
   },
   "screens/Directory/DirectoryScreen.tsx": {
     "reason": "Carries avatar and peer identity into the Desktop conversation route.",

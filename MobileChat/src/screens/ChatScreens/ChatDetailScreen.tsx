@@ -16,7 +16,7 @@ import Video from 'react-native-video';
 import Sound from 'react-native-sound';
 import ImageViewing from 'react-native-image-viewing';
 import MessageReadStatus from '../../components/MessageReadStatus';
-import {loadRoomMessages, markLocalMessageRead, markLocalRoomRead, saveRoomMessages, removeCachedRoomMessage} from '../../services/ChatAPI/offlineCache';
+import {filterMessagesHiddenOnThisDevice, hideMessageOnThisDevice, loadRoomMessages, markLocalMessageRead, markLocalRoomRead, mergeRoomMessages, saveRoomMessages} from '../../services/ChatAPI/offlineCache';
 import {getOutboxMessages, subscribeOutbox} from '../../services/ChatAPI/outbox';
 import type {OutboxMessage} from '../../services/ChatAPI/outbox';
 import {uploadInChunks} from '../../utils/uploadInChunks';
@@ -116,7 +116,14 @@ function mergeMessages(existing: any[], incoming: any[]) {
     if (item?._id) withIds.set(String(item._id), item);
     else withoutIds.push(item);
   });
-  return [...withIds.values(), ...withoutIds].sort((left, right) => {
+  const source = [...existing, ...incoming];
+  const merged = [...withIds.entries()].map(([id, item]) => {
+    const tombstone = source.find(candidate => String(candidate?._id || '') === id && candidate?.deletedAt);
+    if (!tombstone) return item;
+    return {...item, content: '', fileMeta: undefined, location: undefined, poll: undefined,
+      reactions: [], deletedAt: tombstone.deletedAt, deletedBy: tombstone.deletedBy || item.deletedBy};
+  });
+  return [...merged, ...withoutIds].sort((left, right) => {
     const leftTime = new Date(left.createdAt ?? left.timestamp ?? 0).getTime() || 0;
     const rightTime = new Date(right.createdAt ?? right.timestamp ?? 0).getTime() || 0;
     return leftTime - rightTime || String(left._id ?? '').localeCompare(String(right._id ?? ''));
@@ -1015,15 +1022,15 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       };
       const deletedHandler = (payload: any) => {
         if (String(payload?.roomId) !== String(chatId) || !payload?.messageId) return;
-        setMessages(previous => previous.map(item => String(item._id) === String(payload.messageId)
-          ? {...item, content: '', fileMeta: undefined, location: undefined, poll: undefined, deletedAt: payload.deletedAt || new Date().toISOString(), deletedBy: payload.deletedBy, reactions: []}
-          : item));
-      };
-      const hiddenHandler = (payload: any) => {
-        if (String(payload?.roomId) !== String(chatId) || String(payload?.userId) !== String(auth?.user?.username || '')) return;
-        setMessages(previous => previous.filter(item => String(item._id) !== String(payload.messageId)));
         const accountId = String(auth?.user?.username || '');
-        if (accountId) removeCachedRoomMessage(accountId, String(chatId), String(payload.messageId));
+        const cached = accountId ? loadRoomMessages(accountId, String(chatId)) : [];
+        const source = messagesRef.current.find(item => String(item._id) === String(payload.messageId))
+          || cached.find(item => String(item._id) === String(payload.messageId));
+        if (!source) return;
+        const tombstone = {...source, content: '', fileMeta: undefined, location: undefined, poll: undefined,
+          deletedAt: payload.deletedAt || new Date().toISOString(), deletedBy: payload.deletedBy, reactions: []};
+        if (accountId) mergeRoomMessages(accountId, String(chatId), [tombstone]);
+        setMessages(previous => previous.map(item => String(item._id) === String(payload.messageId) ? tombstone : item));
       };
       const reactionHandler = (payload: any) => {
         if (String(payload?.roomId) !== String(chatId) || !payload?.messageId) return;
@@ -1080,7 +1087,6 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       currentSocket?.on('userStoppedTyping', stopTypingHandler);
       currentSocket?.on('messageUpdated', updateHandler);
       currentSocket?.on('messageDeleted', deletedHandler);
-      currentSocket?.on('messageHidden', hiddenHandler);
       currentSocket?.on('messageReactionUpdated', reactionHandler);
       currentSocket?.on('groupRemoved', groupRemovedHandler);
       currentSocket?.on('roomDeleted', roomDeletedHandler);
@@ -1105,7 +1111,6 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         currentSocket?.off('userStoppedTyping', stopTypingHandler);
         currentSocket?.off('messageUpdated', updateHandler);
         currentSocket?.off('messageDeleted', deletedHandler);
-        currentSocket?.off('messageHidden', hiddenHandler);
         currentSocket?.off('messageReactionUpdated', reactionHandler);
         currentSocket?.off('groupRemoved', groupRemovedHandler);
         currentSocket?.off('roomDeleted', roomDeletedHandler);
@@ -1660,20 +1665,27 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     const selected = actionMessage;
     closeMessageActions();
     if (!selected?._id) return;
-    const title = scope === 'everyone' ? 'Thu hồi tin nhắn?' : 'Xóa tin nhắn khỏi phía bạn?';
-    Alert.alert(title, 'Thao tác này sẽ cập nhật lịch sử trò chuyện.', [
+    const title = scope === 'everyone' ? 'Thu hồi tin nhắn?' : 'Xóa tin nhắn trên thiết bị này?';
+    const confirmation = scope === 'everyone'
+      ? 'Tin nhắn sẽ bị thu hồi khỏi cuộc trò chuyện trên tất cả thiết bị.'
+      : 'Tin nhắn chỉ bị ẩn trên thiết bị này. Thiết bị khác và dữ liệu đồng bộ vẫn giữ nguyên.';
+    Alert.alert(title, confirmation, [
       {text: 'Hủy', style: 'cancel'},
       {text: scope === 'everyone' ? 'Thu hồi' : 'Xóa', style: 'destructive', onPress: async () => {
         try {
-          const result = await deleteChatMessage(String(selected._id), scope, String(chatId));
           if (scope === 'me') {
-            setMessages(previous => previous.filter(item => String(item._id) !== String(selected._id)));
             const accountId = String(auth?.user?.username || '');
-            if (accountId) removeCachedRoomMessage(accountId, String(chatId), String(selected._id));
+            hideMessageOnThisDevice(accountId, String(chatId), String(selected._id));
+            // Keep the raw message in state/cache so another device can import it.
+            setMessages(previous => [...previous]);
+            return;
           }
-          else setMessages(previous => previous.map(item => String(item._id) === String(selected._id)
-            ? {...item, content: '', deletedAt: result.deletedAt || new Date().toISOString(), reactions: []}
-            : item));
+          const result = await deleteChatMessage(String(selected._id), scope, String(chatId));
+          const tombstone = {...selected, content: '', fileMeta: undefined, location: undefined, poll: undefined,
+            deletedAt: result.deletedAt || new Date().toISOString(), reactions: []};
+          const accountId = String(auth?.user?.username || '');
+          if (accountId) mergeRoomMessages(accountId, String(chatId), [tombstone]);
+          setMessages(previous => previous.map(item => String(item._id) === String(selected._id) ? tombstone : item));
         } catch (error: any) {
           Alert.alert('Không xóa được tin nhắn', error?.response?.data?.error || error?.message || 'Vui lòng thử lại.');
         }
@@ -1805,8 +1817,10 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       pendingMatchForServer.set(id, item);
     }
   });
+  const accountId = String(auth?.user?.username || '');
+  const visibleMessages = filterMessagesHiddenOnThisDevice(accountId, String(chatId), messages);
   const displayedMessages = mergeMessages(
-    messages.map(item => {
+    visibleMessages.map(item => {
       const pending = pendingMatchForServer.get(String(item._id || ''));
       return {...item, isPending: Boolean(pending), lastAttemptAt: pending?.lastAttemptAt, outboxId: pending?.id};
     }),
@@ -1883,7 +1897,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
             <TouchableOpacity onPress={loadOlderMessages}><Text style={{ color: '#2179ee' }}>Xem tin nhắn cũ hơn</Text></TouchableOpacity>
           ) : null}
         </View>
-        {messagesLoadedRef.current && messages.length === 0 && !historyError && (
+        {messagesLoadedRef.current && displayedMessages.length === 0 && !historyError && (
           <Text style={{ color: '#888', textAlign: 'center', marginTop: 24 }}>Chưa có tin nhắn trong cuộc trò chuyện này.</Text>
         )}
         {displayedMessages.map((msg, idx) => {
@@ -1913,7 +1927,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
           const audioRatio = audioDuration > 0 ? Math.min(1, audioPosition / audioDuration) : 0;
           const waveform = getAudioWaveform(audioId);
           const date = new Date(msg.createdAt || msg.timestamp);
-          const previousDate = idx > 0 ? new Date(messages[idx - 1].createdAt || messages[idx - 1].timestamp) : null;
+          const previousDate = idx > 0 ? new Date(displayedMessages[idx - 1].createdAt || displayedMessages[idx - 1].timestamp) : null;
           const showDate = !Number.isNaN(date.getTime()) && (!previousDate || Number.isNaN(previousDate.getTime()) || date.toDateString() !== previousDate.toDateString());
           const url = msg.fileMeta?.fileUrl ? resolveApiAssetUrl(msg.fileMeta.localUri || msg.fileMeta.fileUrl) : null;
 

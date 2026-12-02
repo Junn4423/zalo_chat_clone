@@ -9,7 +9,7 @@ jest.doMock('react-native-mmkv', () => ({
   },
 }));
 
-const {loadRoomMessages, mergeRoomMessages} = require('../src/services/ChatAPI/offlineCache');
+const {filterMessagesHiddenOnThisDevice, hideMessageOnThisDevice, loadRoomMessages, mergeRoomMessages} = require('../src/services/ChatAPI/offlineCache');
 
 describe('additive device message merge', () => {
   beforeEach(() => values.clear());
@@ -46,5 +46,27 @@ describe('additive device message merge', () => {
 
     expect(merged).toHaveLength(1);
     expect(merged[0].fileMeta.localUri).toBe('file:///device/photo.jpg');
+  });
+
+  it('hides a message only on this device without removing its sync source row', () => {
+    mergeRoomMessages('sync-user', 'direct-room', [{_id: 'keep-for-peer', content: 'still sync this'}]);
+    hideMessageOnThisDevice('sync-user', 'direct-room', 'keep-for-peer');
+
+    expect(filterMessagesHiddenOnThisDevice('sync-user', 'direct-room', loadRoomMessages('sync-user', 'direct-room'))).toEqual([]);
+    expect(loadRoomMessages('sync-user', 'direct-room')[0]).toMatchObject({_id: 'keep-for-peer', content: 'still sync this'});
+  });
+
+  it('keeps a recall tombstone when a stale replica contains the old text and attachment', () => {
+    const recalled = mergeRoomMessages('sync-user', 'direct-room', [{
+      _id: 'recalled', content: '', deletedAt: '2026-12-01T12:00:00.000Z', fileMeta: undefined,
+    }]);
+    const merged = mergeRoomMessages('sync-user', 'direct-room', [{
+      _id: 'recalled', content: 'secret old text', createdAt: '2026-12-01T10:00:00.000Z',
+      fileMeta: {fileUrl: '/media/old-photo.jpg', fileType: 'image/jpeg'},
+    }]);
+
+    expect(merged[0].deletedAt).toBe(recalled[0].deletedAt);
+    expect(merged[0].content).toBe('');
+    expect(merged[0].fileMeta).toBeUndefined();
   });
 });

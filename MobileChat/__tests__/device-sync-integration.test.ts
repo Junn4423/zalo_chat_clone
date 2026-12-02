@@ -156,6 +156,7 @@ describe('two-device additive sync integration', () => {
       createdAt: '2026-12-01T10:00:00.000Z',
       fileMeta: {fileUrl: '/desktop/photo.jpg', fileName: 'photo.jpg', fileType: 'image/jpeg', localUri: 'file:///desktop/photo.jpg'},
     }]);
+    desktop.offline.hideMessageOnThisDevice(accountId, roomId, 'desktop-message');
     mobile.offline.mergeRoomMessages(accountId, roomId, [{
       _id: 'mobile-message',
       roomId,
@@ -197,6 +198,11 @@ describe('two-device additive sync integration', () => {
     expect(desktopMessages.map((message: any) => message._id)).toEqual(['desktop-message', 'mobile-message']);
     expect(mobileMessages.map((message: any) => message._id)).toEqual(['desktop-message', 'mobile-message']);
     expect(desktopMessages.find((message: any) => message._id === 'desktop-message').content).toBe('desktop history A');
+    expect(mobileMessages.find((message: any) => message._id === 'desktop-message').content).toBe('desktop history A');
+    expect(desktop.offline.filterMessagesHiddenOnThisDevice(accountId, roomId, desktopMessages).map((message: any) => message._id))
+      .toEqual(['mobile-message']);
+    expect(mobile.offline.filterMessagesHiddenOnThisDevice(accountId, roomId, mobileMessages).map((message: any) => message._id))
+      .toEqual(['desktop-message', 'mobile-message']);
     expect(mobileMessages.find((message: any) => message._id === 'mobile-message').content).toBe('mobile history B');
     expect(Buffer.from(desktopFiles.get('/mobile/report.txt')!.bytes).toString()).toBe('MOBILE');
     expect(Buffer.from(mobileFiles.get('/desktop/photo.jpg')!.bytes).toString()).toBe('DESKTOP');

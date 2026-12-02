@@ -298,7 +298,6 @@ export const getMessagesService = async (roomId, { limit = 25, page = 1, before,
         ],
       }],
     };
-    if (userId) roomFilter.deletedFor = { $ne: userId };
     let cursor = null;
     let direction = 'page';
     if (before || after) {
@@ -395,9 +394,7 @@ export const deleteMessageService = async ({messageId, roomId, userId, scope, io
       return payload;
     }
     if (metadata && metadata.roomId !== String(room._id)) throw Object.assign(new Error('Tin nhắn không thuộc cuộc trò chuyện này'), {status: 400});
-    const payload = {messageId: String(messageId), roomId: String(room._id), scope, userId};
-    io.to(String(userId)).emit('messageHidden', payload);
-    return payload;
+    return {messageId: String(messageId), roomId: String(room._id), scope, userId, deviceLocalOnly: true};
   }
   if (!['me', 'everyone'].includes(scope)) throw Object.assign(new Error('Phạm vi xóa không hợp lệ'), {status: 400});
 
@@ -425,10 +422,9 @@ export const deleteMessageService = async ({messageId, roomId, userId, scope, io
     return payload;
   }
 
-  await Message.updateOne({_id: message._id}, {$addToSet: {deletedFor: userId}});
-  const payload = {messageId: String(message._id), roomId: String(room._id), scope, userId};
-  io.to(String(userId)).emit('messageHidden', payload);
-  return payload;
+  // "Delete for me" is a per-device presentation preference. Persisting it on
+  // this account-level message would hide the row on every logged-in device.
+  return {messageId: String(message._id), roomId: String(room._id), scope, userId, deviceLocalOnly: true};
 };
 
 export const toggleMessageReactionService = async ({messageId, userId, emoji, io}) => {
@@ -455,7 +451,7 @@ export const toggleMessageReactionService = async ({messageId, userId, emoji, io
 
 export const forwardMessageService = async ({messageId, userId, targetRoomId, io}) => {
   const {message: original} = await getMessageAndAuthorizedRoom(messageId, userId);
-  if (original.deletedAt || original.deletedFor?.some(id => String(id) === String(userId))) {
+  if (original.deletedAt) {
     throw Object.assign(new Error('Tin nhắn này không thể chuyển tiếp'), {status: 409});
   }
   if (original.type === 'call') throw Object.assign(new Error('Không thể chuyển tiếp thẻ cuộc gọi'), {status: 409});
@@ -537,7 +533,6 @@ export const markAllMessagesAsRead = async (roomId, userId) => {
       { 
         roomId: roomId,
         deletedAt: null,
-        deletedFor: { $ne: userId },
         readBy: { $ne: userId } // Chỉ cập nhật những tin nhắn user chưa đọc
       },
       { $addToSet: { readBy: userId } }
@@ -571,7 +566,6 @@ export const getUnreadMessagesCount = async (roomId, userId) => {
     const unreadCount = await Message.countDocuments({
       roomId: roomId,
         deletedAt: null,
-        deletedFor: { $ne: userId },
       userId: { $ne: userId }, // Không đếm tin nhắn của chính user
       readBy: { $ne: userId }, // Tin nhắn chưa được user đọc
       $or: [

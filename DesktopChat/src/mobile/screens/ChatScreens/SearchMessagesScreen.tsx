@@ -4,7 +4,7 @@ import type {StackScreenProps} from '@react-navigation/stack';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import {MainTabsParamList} from '../../types/navigation';
 import {getMessageContext, searchRoomMessages} from '../../services/ChatAPI/api';
-import {loadRoomMessages} from '../../services/ChatAPI/offlineCache';
+import {filterMessagesHiddenOnThisDevice, loadRoomMessages} from '../../services/ChatAPI/offlineCache';
 import {useAuthStore} from '../../auth/store/login.store';
 import {API_ORIGIN} from '../../contents/Api_URL';
 import {getLocalMediaUri} from '../../services/ChatAPI/localMedia';
@@ -32,8 +32,8 @@ const mergeResults = (...groups: Result[][]) => {
 const getLocalMatches = (username: string | undefined, roomId: string, query: string): Result[] => {
   if (!username) return [];
   const needle = query.toLocaleLowerCase();
-  return loadRoomMessages(username, roomId)
-    .filter((item: any) => !item?.deletedAt && !(Array.isArray(item?.deletedFor) && item.deletedFor.includes(username)))
+  return filterMessagesHiddenOnThisDevice(username, roomId, loadRoomMessages(username, roomId))
+    .filter((item: any) => !item?.deletedAt)
     .map((item: any) => ({
       ...item,
       _id: String(item._id || ''),
@@ -46,7 +46,7 @@ const getLocalMatches = (username: string | undefined, roomId: string, query: st
 
 const getLocalContext = (username: string | undefined, roomId: string, targetId: string): Result[] => {
   if (!username) return [];
-  const messages = loadRoomMessages(username, roomId) as Result[];
+  const messages = filterMessagesHiddenOnThisDevice(username, roomId, loadRoomMessages(username, roomId)) as Result[];
   const index = messages.findIndex(item => String(item?._id) === String(targetId));
   if (index < 0) return [];
   return messages.slice(Math.max(0, index - 10), index + 11).map((item: any) => ({
@@ -81,7 +81,7 @@ export default function SearchMessagesScreen({route}: Props) {
     const localContext = getLocalContext(username, route.params.chatId, targetId);
     setContext(localContext);
     getMessageContext(route.params.chatId, targetId).then(data => {
-      if (active) setContext(mergeResults(localContext, data.messages).reverse());
+      if (active) setContext(mergeResults(localContext, filterMessagesHiddenOnThisDevice(username || '', route.params.chatId, data.messages)).reverse());
     }).catch(() => { if (active && !localContext.length) setError('Không thể tải nội dung cuộc trò chuyện.'); });
     return () => { active = false; };
   }, [route.params.chatId, targetId, username]);
@@ -101,7 +101,7 @@ export default function SearchMessagesScreen({route}: Props) {
         data = {messages: [], total: 0, page: 1, hasMore: false};
       }
       if (id !== searchId.current) return;
-      const merged = mergeResults(localMatches, data.messages);
+      const merged = filterMessagesHiddenOnThisDevice(username || '', route.params.chatId, mergeResults(localMatches, data.messages));
       setMatches(merged); setPage(data.page); setTotal(Math.max(data.total, merged.length)); setHasMore(data.hasMore);
     } catch {
       if (id === searchId.current) setError('Không thể tìm tin nhắn. Vui lòng thử lại.');
@@ -119,7 +119,7 @@ export default function SearchMessagesScreen({route}: Props) {
       const data = await searchRoomMessages(route.params.chatId, term, page + 1);
       if (id !== searchId.current) return;
       const currentId = matches[index]?._id;
-      const merged = mergeResults(matches, data.messages);
+      const merged = filterMessagesHiddenOnThisDevice(username || '', route.params.chatId, mergeResults(matches, data.messages));
       setMatches(merged); setPage(data.page); setHasMore(data.hasMore); setTotal(Math.max(data.total, merged.length));
       if (currentId) setIndex(Math.min(merged.findIndex(item => item._id === currentId) + 1, merged.length - 1));
     } catch {

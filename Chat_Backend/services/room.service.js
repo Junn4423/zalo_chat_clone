@@ -540,7 +540,6 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
           pipeline: [
             { $match: { $expr: { $and: [
               { $eq: ["$roomId", "$$roomId"] },
-              { $not: [{ $in: [userId, { $ifNull: ["$deletedFor", []] }] }] },
             ] } } },
             { $sort: { timestamp: -1 } },
             { $limit: 1 }
@@ -605,7 +604,6 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
           $match: {
             roomId: {$in: roomIds},
             deletedAt: null,
-            deletedFor: {$ne: userId},
             readBy: {$ne: userId},
             userId: {$ne: userId},
             $or: [

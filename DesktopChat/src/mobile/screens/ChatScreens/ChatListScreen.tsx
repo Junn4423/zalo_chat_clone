@@ -29,7 +29,7 @@ import {
   joinChatRooms,
 } from "../../utils/socket";
 import constants from "../../contents/Api_URL";
-import {ConversationSnapshot, addLocalUnreadMessage, countLocalUnreadMessages, dismissConversationOnThisDevice, loadConversationSnapshot, markLocalMessageRead, markLocalRoomRead, restoreConversationOnThisDevice, saveConversationSnapshot} from "../../services/ChatAPI/offlineCache";
+import {ConversationSnapshot, addLocalUnreadMessage, countLocalUnreadMessages, dismissConversationOnThisDevice, filterMessagesHiddenOnThisDevice, isMessageHiddenOnThisDevice, loadConversationSnapshot, loadRoomMessages, markLocalMessageRead, markLocalRoomRead, mergeRoomMessages, restoreConversationOnThisDevice, saveConversationSnapshot} from "../../services/ChatAPI/offlineCache";
 import {getVisibleCachedRoomIds} from "../../utils/chatRoomSync";
 import {getNotificationPreferences, subscribeNotificationPreferences} from "../../services/notificationPreferences";
 import {parseInviteLink} from "../../utils/friendInvite";
@@ -57,6 +57,11 @@ const formatLastMessagePreview = (message: any, currentUserId?: string, includeS
   if (String(message.userId) === String(currentUserId)) return `Bạn: ${display}`;
   if (includeSender && message.userId) return `${message.userId}: ${display}`;
   return display;
+};
+
+const visibleRoomPreview = (username: string, roomId: string, message: any) => {
+  if (!message || !isMessageHiddenOnThisDevice(username, roomId, String(message._id || message.clientMessageId || ''))) return message;
+  return filterMessagesHiddenOnThisDevice(username, roomId, loadRoomMessages(username, roomId)).at(-1) || null;
 };
 
 const formatConversationTime = (value?: string | number | Date) => {
@@ -206,8 +211,12 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     const cachedLastMessages = snapshot?.lastMessages || {};
     setUsers(cachedUsers);
     setConversationUsers(cachedConversations.filter((room: any) => !cachedHiddenSet.has(String(room.roomId || room._id))));
-    setLastMessages(Object.fromEntries(Object.entries(cachedLastMessages).filter(([userId]) => !cachedHiddenSet.has(String(cachedRoomIds[userId] || '')))));
-    setGroupChats(cachedGroups.filter((room: any) => !cachedHiddenSet.has(String(room._id))));
+    setLastMessages(Object.fromEntries(Object.entries(cachedLastMessages)
+      .filter(([userId]) => !cachedHiddenSet.has(String(cachedRoomIds[userId] || '')))
+      .map(([userId, message]) => [userId, visibleRoomPreview(username, String(cachedRoomIds[userId] || ''), message)])
+      .filter(([, message]) => Boolean(message))));
+    setGroupChats(cachedGroups.filter((room: any) => !cachedHiddenSet.has(String(room._id)))
+      .map((room: any) => ({...room, lastMessage: visibleRoomPreview(username, String(room._id), room.lastMessage)})));
     setRoomIds(visibleCachedRoomIds);
     setHiddenRoomIds(cachedHiddenRoomIds);
     setLocallyDeletedRoomIds(cachedLocallyDeletedRoomIds);
@@ -365,23 +374,23 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       return;
     }
 
+    const accountId = String(auth?.user?.username || '');
     const groupRooms = rooms.filter(room => room.type === 'group');
     mutedRoomIdsRef.current = new Set(rooms.filter(room => room.isMuted).map(room => String(room._id)));
     muteExpiryRef.current = Object.fromEntries(rooms.filter(room => room.isMuted).map(room => [String(room._id), room.mutedUntil || null]));
     currentGroupIdsRef.current = new Set(groupRooms.map(room => String(room._id)));
     const oneToOneRooms = rooms.filter(room => room.type === 'one-to-one');
-    const groupsWithMsg = groupRooms.map(room => ({
-      ...room,
-      type: 'group',
-      lastMessage: hasRealMessage(room.lastMessage) ? {
+    const groupsWithMsg = groupRooms.map(room => {
+      const candidate = hasRealMessage(room.lastMessage) ? {
         ...room.lastMessage,
         timestamp: room.lastMessage.timestamp || room.lastMessage.createdAt,
-      } : null,
-    }));
+      } : null;
+      return {...room, type: 'group', lastMessage: visibleRoomPreview(accountId, String(room._id), candidate)};
+    });
     setGroupChats(previous => groupsWithMsg.map(room => {
       const cached = previous.find(item => String(item._id) === String(room._id));
       const serverMessage = room.lastMessage;
-      const localMessage = localRoomPreviewsRef.current[String(room._id)] || cached?.lastMessage;
+      const localMessage = visibleRoomPreview(accountId, String(room._id), localRoomPreviewsRef.current[String(room._id)] || cached?.lastMessage);
       const serverTime = new Date(serverMessage?.timestamp || serverMessage?.createdAt || 0).getTime() || 0;
       const localTime = new Date(localMessage?.timestamp || localMessage?.createdAt || 0).getTime() || 0;
       return localMessage && localTime > serverTime ? {...room, lastMessage: localMessage} : room;
@@ -396,10 +405,12 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       const roomId = String(room._id);
       roomIdMap[counterpartId] = roomId;
       if (hasRealMessage(room.lastMessage)) {
-        msgMap[counterpartId] = {
+        const candidate = {
           ...room.lastMessage,
           timestamp: room.lastMessage.timestamp || room.lastMessage.createdAt,
         };
+        const visible = visibleRoomPreview(accountId, roomId, candidate);
+        if (visible) msgMap[counterpartId] = visible;
       }
       return [{
         ...(employee || {} as User),
@@ -418,11 +429,12 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     setLastMessages(previous => {
       const merged = {...msgMap};
       Object.entries(previous).forEach(([userId, localMessage]) => {
+        const localRoomId = roomIdMap[userId] || '';
+        const visibleLocalMessage = visibleRoomPreview(accountId, localRoomId, localMessage) as any;
         const serverMessage = merged[userId];
         const serverTime = new Date(serverMessage?.timestamp || serverMessage?.createdAt || 0).getTime() || 0;
-        const localMessageValue = localMessage as any;
-        const localTime = new Date(localMessageValue?.timestamp || localMessageValue?.createdAt || 0).getTime() || 0;
-        if (localMessageValue && localTime > serverTime) merged[userId] = localMessageValue;
+        const localTime = new Date(visibleLocalMessage?.timestamp || visibleLocalMessage?.createdAt || 0).getTime() || 0;
+        if (visibleLocalMessage && localTime > serverTime) merged[userId] = visibleLocalMessage;
       });
       return merged;
     });
@@ -919,6 +931,12 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       const roomId = String(payload?.roomId || '');
       const messageId = String(payload?.messageId || '');
       if (!roomId || !messageId) return;
+      const accountId = String(auth?.user?.username || '');
+      if (accountId) {
+        const cached = loadRoomMessages(accountId, roomId).find(message => String(message?._id || '') === messageId);
+        if (cached) mergeRoomMessages(accountId, roomId, [{...cached, content: '', fileMeta: undefined, location: undefined, poll: undefined,
+          reactions: [], deletedAt: payload.deletedAt || new Date().toISOString(), deletedBy: payload.deletedBy}]);
+      }
       noteSocketListMutation();
       const revokedPreview = (message: any) => ({...message, content: 'Tin nhắn đã thu hồi', type: 'text', fileMeta: undefined, deletedAt: payload.deletedAt || new Date().toISOString()});
       const directUser = currentUsersRef.current.find(user => String(currentRoomIdsRef.current[user.userId] || '') === roomId);

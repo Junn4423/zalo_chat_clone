@@ -21,6 +21,8 @@ const roomMessagesKey = (username: string, roomId: string) =>
   `messages:${userKey(username)}:${encodeURIComponent(roomId)}`;
 const localUnreadKey = (username: string) => `local-unread:${userKey(username)}`;
 const localReadKey = (username: string) => `local-read:${userKey(username)}`;
+const locallyHiddenMessagesKey = (username: string, roomId: string) =>
+  `locally-hidden-messages:${userKey(username)}:${encodeURIComponent(roomId)}`;
 
 export function loadConversationSnapshot(username: string): ConversationSnapshot | null {
   try {
@@ -63,6 +65,40 @@ export function loadRoomMessages(username: string, roomId: string): any[] {
     return Array.isArray(messages) ? messages : [];
   } catch {
     return [];
+  }
+}
+
+export function hideMessageOnThisDevice(username: string, roomId: string, messageId: string) {
+  if (!username || !roomId || !messageId) return;
+  try {
+    const key = locallyHiddenMessagesKey(username, roomId);
+    const raw = cache.getString(key);
+    const hiddenIds: string[] = raw ? JSON.parse(raw) : [];
+    cache.set(key, JSON.stringify([...new Set([...hiddenIds.map(String), String(messageId)])]));
+  } catch (error) {
+    console.warn('Unable to hide message on this device', error);
+  }
+}
+
+export function isMessageHiddenOnThisDevice(username: string, roomId: string, messageId: string) {
+  if (!username || !roomId || !messageId) return false;
+  try {
+    const raw = cache.getString(locallyHiddenMessagesKey(username, roomId));
+    const hiddenIds: string[] = raw ? JSON.parse(raw) : [];
+    return hiddenIds.some(id => String(id) === String(messageId));
+  } catch {
+    return false;
+  }
+}
+
+export function filterMessagesHiddenOnThisDevice(username: string, roomId: string, messages: any[]) {
+  if (!username || !roomId || !Array.isArray(messages)) return Array.isArray(messages) ? messages : [];
+  try {
+    const raw = cache.getString(locallyHiddenMessagesKey(username, roomId));
+    const hiddenIds = new Set<string>(raw ? JSON.parse(raw).map(String) : []);
+    return messages.filter(message => !hiddenIds.has(String(message?._id || message?.clientMessageId || '')));
+  } catch {
+    return messages;
   }
 }
 
@@ -160,6 +196,13 @@ function mergeMessage(local: any, remote: any): any {
       .sort((a, b) => (new Date(b.deletedAt).getTime() || 0) - (new Date(a.deletedAt).getTime() || 0))[0];
     merged.deletedAt = deleted.deletedAt;
     merged.deletedBy = deleted.deletedBy || merged.deletedBy;
+    // A recall is a permanent tombstone. Never let an older replica restore
+    // text, poll data, location, reactions, or attachment content.
+    merged.content = '';
+    merged.fileMeta = undefined;
+    merged.location = undefined;
+    merged.poll = undefined;
+    merged.reactions = [];
   }
   merged.pendingDeliveryTo = [...new Set([...(local.pendingDeliveryTo || []), ...(remote.pendingDeliveryTo || [])].map(String))];
   return merged;
@@ -294,6 +337,7 @@ export function clearRoomFromOfflineCache(username: string, roomId: string) {
   if (!username || !roomId) return;
   try {
     cache.delete(roomMessagesKey(username, roomId));
+    cache.delete(locallyHiddenMessagesKey(username, roomId));
     const rawIndex = cache.getString(roomIndexKey(username));
     const roomIds: string[] = rawIndex ? JSON.parse(rawIndex) : [];
     cache.set(roomIndexKey(username), JSON.stringify(roomIds.filter(id => String(id) !== String(roomId))));
@@ -331,7 +375,10 @@ export function clearUserOfflineCache(username: string) {
   try {
     const rawIndex = cache.getString(roomIndexKey(username));
     const roomIds: string[] = rawIndex ? JSON.parse(rawIndex) : [];
-    roomIds.forEach(roomId => cache.delete(roomMessagesKey(username, roomId)));
+    roomIds.forEach(roomId => {
+      cache.delete(roomMessagesKey(username, roomId));
+      cache.delete(locallyHiddenMessagesKey(username, roomId));
+    });
     cache.delete(roomIndexKey(username));
     cache.delete(snapshotKey(username));
     cache.delete(localUnreadKey(username));

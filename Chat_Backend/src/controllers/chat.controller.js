@@ -104,7 +104,7 @@ export const searchMessages = async (req, res) => {
       return res.status(400).json({ error: 'Từ khóa hoặc trang không hợp lệ' });
     }
     const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const condition = { roomId, deletedAt: null, deletedFor: { $ne: req.userId }, $or: [{ content: { $regex: escaped, $options: 'i' } }, { 'fileMeta.fileName': { $regex: escaped, $options: 'i' } }] };
+    const condition = { roomId, deletedAt: null, $or: [{ content: { $regex: escaped, $options: 'i' } }, { 'fileMeta.fileName': { $regex: escaped, $options: 'i' } }] };
     const limit = 30;
     const [messages, total] = await Promise.all([
       Message.find(condition).select('+poll.ballots').sort({ timestamp: -1, _id: -1 }).skip((Number(page) - 1) * limit).limit(limit).lean(),
@@ -121,11 +121,11 @@ export const getMessageContext = async (req, res) => {
     if (!await requireRoom(req, res)) return;
     const { roomId, messageId } = req.query;
     if (typeof messageId !== 'string' || !mongoose.Types.ObjectId.isValid(messageId)) return res.status(400).json({ error: 'Tin nhắn không hợp lệ' });
-    const target = await Message.findOne({ _id: messageId, roomId, deletedAt: null, deletedFor: { $ne: req.userId } }).select('+poll.ballots').lean();
+    const target = await Message.findOne({ _id: messageId, roomId, deletedAt: null }).select('+poll.ballots').lean();
     if (!target) return res.status(404).json({ error: 'Không tìm thấy tin nhắn' });
     const [older, newer] = await Promise.all([
-      Message.find({roomId, deletedAt: null, deletedFor: { $ne: req.userId }, $or: [{timestamp: {$lt: target.timestamp}}, {timestamp: target.timestamp, _id: {$lt: target._id}}]}).select('+poll.ballots').sort({timestamp: -1, _id: -1}).limit(10).lean(),
-      Message.find({roomId, deletedAt: null, deletedFor: { $ne: req.userId }, $or: [{timestamp: {$gt: target.timestamp}}, {timestamp: target.timestamp, _id: {$gt: target._id}}]}).select('+poll.ballots').sort({timestamp: 1, _id: 1}).limit(10).lean(),
+      Message.find({roomId, deletedAt: null, $or: [{timestamp: {$lt: target.timestamp}}, {timestamp: target.timestamp, _id: {$lt: target._id}}]}).select('+poll.ballots').sort({timestamp: -1, _id: -1}).limit(10).lean(),
+      Message.find({roomId, deletedAt: null, $or: [{timestamp: {$gt: target.timestamp}}, {timestamp: target.timestamp, _id: {$gt: target._id}}]}).select('+poll.ballots').sort({timestamp: 1, _id: 1}).limit(10).lean(),
     ]);
     res.json({messages: [...older.reverse(), target, ...newer].map(message => serializePollMessage(message, req.userId))});
   } catch (error) {
@@ -140,7 +140,7 @@ export const getSharedItems = async (req, res) => {
     if (!['media', 'file', 'link'].includes(kind) || !/^\d+$/.test(String(page)) || Number(page) < 1 || Number(page) > 10000) {
       return res.status(400).json({error: 'Loại nội dung hoặc trang không hợp lệ'});
     }
-    const condition = {roomId, deletedAt: null, deletedFor: { $ne: req.userId }};
+    const condition = {roomId, deletedAt: null};
     if (kind === 'media') condition['fileMeta.fileType'] = {$regex: '^(image|video)/', $options: 'i'};
     if (kind === 'file') {
       condition['fileMeta.fileUrl'] = {$exists: true, $ne: ''};
@@ -294,7 +294,6 @@ const loadGroupPins = async (room, userId) => {
     _id: {$in: ids},
     roomId: room._id,
     deletedAt: null,
-    deletedFor: {$ne: userId},
   }).select('+poll.ballots').sort({timestamp: -1, _id: -1}).lean();
   const messagesById = new Map(messages.map(message => [String(message._id), serializePollMessage(message, userId)]));
   // Online messages are deliberately not retained by the server. Keep only
@@ -329,17 +328,15 @@ export const pinGroupMessage = async (req, res) => {
       _id: messageId,
       roomId: room._id,
       deletedAt: null,
-      deletedFor: {$ne: req.userId},
     }).select('_id').lean();
     if (!message) {
       // A missing Message row is expected for a live message that was already
       // saved on the participants' devices and removed from the offline relay.
       // Reject IDs that still resolve to another room or deleted content.
-      const existingMessage = await Message.findById(messageId).select('roomId deletedAt deletedFor').lean();
+      const existingMessage = await Message.findById(messageId).select('roomId deletedAt').lean();
       if (existingMessage && (
         String(existingMessage.roomId) !== String(room._id)
         || existingMessage.deletedAt
-        || (existingMessage.deletedFor || []).map(String).includes(String(req.userId))
       )) return res.status(404).json({error: 'Không tìm thấy tin nhắn trong phòng này'});
     }
 

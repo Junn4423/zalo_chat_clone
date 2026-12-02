@@ -6,6 +6,7 @@ import {MainTabsParamList} from '../../types/navigation';
 import {ExportableChatMessage} from '../../services/ChatAPI/api';
 import {EXPORT_HISTORY_MAX_PAGES, EXPORT_HISTORY_PAGE_SIZE, fetchExportHistory} from '../../services/ChatAPI/exportHistory';
 import {useAuthStore} from '../../auth/store/login.store';
+import {filterMessagesHiddenOnThisDevice} from '../../services/ChatAPI/offlineCache';
 
 type Props = StackScreenProps<MainTabsParamList, 'ChatExport'>;
 const formatCallDuration = (seconds?: number) => {
@@ -80,7 +81,8 @@ export default function ChatExportScreen({route}: Props) {
     setCount(null);
     setLimited(false);
     try {
-      const {messages, limited} = await fetchExportHistory(route.params.chatId);
+      const {messages: fetchedMessages, limited} = await fetchExportHistory(route.params.chatId);
+      const messages = filterMessagesHiddenOnThisDevice(String(username || ''), route.params.chatId, fetchedMessages);
       if (!messages.length) {
         setCount(0);
         return;

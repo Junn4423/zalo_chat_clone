@@ -1380,7 +1380,9 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     };
     const deleteThisConversation = () => Alert.alert(
       'Xóa cuộc trò chuyện?',
-      'Cuộc trò chuyện sẽ bị xóa khỏi danh sách và dữ liệu chat đã lưu trên thiết bị của tài khoản này sẽ được xóa. Người khác vẫn giữ lịch sử của họ.',
+      item.isCompanyGroup
+        ? 'Nhóm công ty mặc định do hệ thống tạo và luôn được giữ trong danh sách.'
+        : 'Cuộc trò chuyện sẽ bị ẩn khỏi danh sách trên tất cả thiết bị đăng nhập cùng tài khoản này. Người khác vẫn giữ lịch sử của họ.',
       [
         {text: 'Hủy', style: 'cancel'},
         {text: 'Xóa', style: 'destructive', onPress: async () => {
@@ -1411,7 +1413,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     Alert.alert(item.name || item.tenNhanVien || 'Cuộc trò chuyện', 'Tùy chọn', [
       {text: item.isPinned ? 'Bỏ ghim' : 'Ghim lên đầu', onPress: () => { void apply('pin'); }},
       {text: 'Thông báo và bong bóng chat', onPress: openNotificationOptions},
-      {text: 'Xóa cuộc trò chuyện', style: 'destructive', onPress: deleteThisConversation},
+      ...(!item.isCompanyGroup ? [{text: 'Xóa cuộc trò chuyện', style: 'destructive' as const, onPress: deleteThisConversation}] : []),
       {text: 'Hủy', style: 'cancel'},
     ]);
   };

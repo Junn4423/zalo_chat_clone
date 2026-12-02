@@ -422,9 +422,12 @@ export const getRoomPreferenceService = async (roomId, userId) => {
 
 export const deleteConversationForMeService = async ({roomId, userId, io}) => {
   if (!mongoose.Types.ObjectId.isValid(roomId)) throw Object.assign(new Error('Cuộc trò chuyện không hợp lệ'), {status: 400});
-  const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id participants').lean();
+  const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id participants isCompanyGroup companyGroupKey').lean();
   if (!room) throw Object.assign(new Error('Không tìm thấy cuộc trò chuyện'), {status: 404});
   await assertRoomInOneCompany(room, userId);
+  if (room.isCompanyGroup || room.companyGroupKey) {
+    throw Object.assign(new Error('Nhóm công ty mặc định luôn được giữ trong danh sách.'), {status: 409});
+  }
   const deletedForMeAt = new Date();
   await ChatPreference.findOneAndUpdate(
     {userId, roomId},
@@ -663,6 +666,11 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
 export const getMyGroupsService = async (userId) => {
   try {
     if (!userId) throw new Error("userId là bắt buộc");
+    try {
+      await ensureCompanyGroupForUser(userId);
+    } catch (error) {
+      console.warn('Room Service: could not refresh the default company group', {error: error.message});
+    }
     const [hiddenRoomIds, deletedForMeRoomIds] = await Promise.all([
       ChatPreference.find({userId, hidden: true}).distinct('roomId'),
       ChatPreference.find({userId, deletedForMe: true}).distinct('roomId'),
@@ -832,6 +840,9 @@ export const deleteRoomService = async (roomId, userId) => {
     if (!roomId) throw new Error("roomId là bắt buộc");
     const room = await Room.findById(roomId);
     if (!room) throw new Error("Phòng không tồn tại");
+    if (room.isCompanyGroup || room.companyGroupKey) {
+      throw Object.assign(new Error('Nhóm công ty mặc định không thể bị xóa.'), {status: 409});
+    }
 
     const byUser = await User.findOne({ lv001: userId });
 

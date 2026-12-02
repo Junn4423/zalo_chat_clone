@@ -1,5 +1,6 @@
 import Room from '../models/Room.js';
 import User from '../models/User.js';
+import ChatPreference from '../models/ChatPreference.js';
 import {syncCouchAccountDirectory} from './couchAuth.service.js';
 import {expectedChatApiDomain} from './chatEntitlement.service.js';
 
@@ -71,14 +72,24 @@ export async function ensureCompanyGroupForUser(userId, {companyDatabase: truste
     },
   };
 
+  let companyGroup;
   try {
-    return await Room.findOneAndUpdate(
+    companyGroup = await Room.findOneAndUpdate(
       {companyGroupKey: companyDatabase},
       update,
       {new: true, upsert: true, setDefaultsOnInsert: true},
     ).lean();
   } catch (error) {
     if (error?.code !== 11000) throw error;
-    return Room.findOne({companyGroupKey: companyDatabase}).lean();
+    companyGroup = await Room.findOne({companyGroupKey: companyDatabase}).lean();
   }
+
+  // The system-owned company room must always remain visible after legacy delete actions.
+  if (companyGroup?._id) {
+    await ChatPreference.updateOne(
+      {userId: currentId, roomId: companyGroup._id, deletedForMe: true},
+      {$unset: {deletedForMe: 1, deletedForMeAt: 1}},
+    );
+  }
+  return companyGroup;
 }

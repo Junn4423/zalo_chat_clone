@@ -7,6 +7,7 @@ import {connectSocket} from '../utils/socket';
 import {getHiddenChatAccessToken} from '../services/hiddenChatAccess';
 import {resolveAvatarUri} from '../utils/avatar';
 import constants from '../contents/Api_URL';
+import {canStartPeerOffer, hasPendingPeerNegotiation, recordPeerOffer, requestPeerNegotiation} from './peerNegotiation';
 
 type Phase = 'incoming' | 'ringing' | 'connecting' | 'connected';
 type Participant = {id: string; name: string; avatar?: string; muted?: boolean};
@@ -24,7 +25,8 @@ type PeerState = {
   isSettingRemoteAnswerPending?: boolean;
   ignoreOffer?: boolean;
   polite?: boolean;
-  needsNegotiation?: boolean;
+  negotiationRevision?: number;
+  negotiatedRevision?: number;
 };
 type RemoteStream = {id: string; stream: MediaStream};
 type StartCall = (roomId: string, peer: string, video: boolean, roomType: string) => void;
@@ -38,16 +40,19 @@ async function createPeerOffer(
   peer: PeerState,
   isCurrentCall: (callId: string) => boolean,
   emit: (activeCall: Call, payload: Omit<Signal, 'callId'>) => void,
+  requestNegotiation = true,
 ) {
   const connection = peer.connection;
-  peer.needsNegotiation = true;
-  if (!isCurrentCall(call.id) || peer.makingOffer || connection.signalingState !== 'stable') return;
+  if (!isCurrentCall(call.id)) return;
+  if (requestNegotiation) requestPeerNegotiation(peer);
+  const revision = peer.negotiationRevision || 0;
+  if (!canStartPeerOffer(peer, connection.signalingState)) return;
   peer.makingOffer = true;
   try {
     const offer = await connection.createOffer();
     if (!isCurrentCall(call.id) || connection.signalingState !== 'stable') return;
     await connection.setLocalDescription(offer);
-    peer.needsNegotiation = false;
+    recordPeerOffer(peer, revision);
     if (isCurrentCall(call.id)) {
       emit(call, {kind: 'offer', to: participantId, sdp: connection.localDescription || offer});
     }
@@ -269,7 +274,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       isSettingRemoteAnswerPending: false,
       ignoreOffer: false,
       polite: String(auth?.user?.username || '').localeCompare(participant.id) > 0,
-      needsNegotiation: false,
+      negotiationRevision: 0,
+      negotiatedRevision: 0,
     };
     peerConnections.current.set(participant.id, peer);
     stream.getTracks().forEach(track => connection.addTrack(track, stream));
@@ -290,10 +296,10 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     };
     connection.onsignalingstatechange = () => {
       const active = current.current;
-      if (connection.signalingState === 'stable' && peer.needsNegotiation && active?.id === c.id) {
+      if (canStartPeerOffer(peer, connection.signalingState) && active?.id === c.id) {
         setTimeout(() => {
           const latest = current.current;
-          if (latest?.id === c.id) void createPeerOffer(latest, participant.id, peer, callId => current.current?.id === callId, emitSignal);
+          if (latest?.id === c.id) void createPeerOffer(latest, participant.id, peer, callId => current.current?.id === callId, emitSignal, false);
         }, 0);
       }
     };
@@ -456,7 +462,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           peer.ignoreOffer = !peer.polite && offerCollision;
           if (peer.ignoreOffer) return;
           if (offerCollision) {
-            peer.needsNegotiation = true;
+            requestPeerNegotiation(peer);
             await peer.connection.setLocalDescription({type: 'rollback'});
           }
           peer.isSettingRemoteAnswerPending = data.sdp.type === 'answer';
@@ -476,8 +482,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           peer.isSettingRemoteAnswerPending = false;
           peer.remoteReady = true;
           await flushCandidates(peer);
-          if (peer.needsNegotiation) {
-            await createPeerOffer(c, from, peer, callId => current.current?.id === callId, emitSignal);
+          if (hasPendingPeerNegotiation(peer)) {
+            await createPeerOffer(c, from, peer, callId => current.current?.id === callId, emitSignal, false);
           }
         } else if (data.kind === 'candidate' && data.candidate) {
           const peer = peerConnections.current.get(from);
@@ -508,13 +514,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       const active = current.current;
       if (!active || String(active.roomId) !== String(roomId)) return;
       release();
-      Alert.alert('Cuá»™c gá»i khÃ´ng thá»ƒ tiáº¿p tá»¥c', error || 'Quyá»n truy cáº­p phÃ²ng chat Ä‘Ã£ háº¿t háº¡n.');
+      Alert.alert('Cuộc gọi không thể tiếp tục', error || 'Quyền truy cập phòng chat đã hết hạn.');
     };
     const onHiddenRoomAccessEnded = ({roomId}: {roomId?: string}) => {
       const active = current.current;
       if (!active || String(active.roomId) !== String(roomId)) return;
       release();
-      Alert.alert('Cuá»™c gá»i Ä‘Ã£ káº¿t thÃºc', 'Quyá»n truy cáº­p trÃ² chuyá»‡n áº©n Ä‘Ã£ háº¿t háº¡n.');
+      Alert.alert('Cuộc gọi đã kết thúc', 'Quyền truy cập trò chuyện ẩn đã hết hạn.');
     };
     const disconnect = () => {
       if (current.current) { release(); Alert.alert('Cuộc gọi kết thúc', 'Kết nối mạng bị gián đoạn.'); }

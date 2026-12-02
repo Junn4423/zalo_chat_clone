@@ -102,6 +102,90 @@ export function saveRoomMessages(username: string, roomId: string, incoming: any
   }
 }
 
+const stableMessageId = (message: any) => String(message?._id || message?.clientMessageId || '');
+
+function mergeAttachment(local: any, remote: any): any {
+  if (!local) return remote;
+  if (!remote) return local;
+  const localWins = (new Date(local.updatedAt || local.editedAt || 0).getTime() || 0)
+    >= (new Date(remote.updatedAt || remote.editedAt || 0).getTime() || 0);
+  const winner = localWins ? local : remote;
+  const other = localWins ? remote : local;
+  const merged = {...other, ...winner};
+  if (!merged.localUri && (local.localUri || remote.localUri)) merged.localUri = local.localUri || remote.localUri;
+  if (Array.isArray(local.images) || Array.isArray(remote.images)) {
+    const byUrl = new Map<string, any>();
+    for (const image of [...(local.images || []), ...(remote.images || [])]) {
+      const key = String(image?.fileUrl || image?.transferId || image?.fileName || '');
+      if (!key) continue;
+      byUrl.set(key, mergeAttachment(byUrl.get(key), image));
+    }
+    merged.images = [...byUrl.values()];
+  }
+  return merged;
+}
+
+function mergeMessage(local: any, remote: any): any {
+  if (!local) return remote;
+  if (!remote) return local;
+  const localTime = new Date(local.updatedAt || local.editedAt || local.createdAt || local.timestamp || 0).getTime() || 0;
+  const remoteTime = new Date(remote.updatedAt || remote.editedAt || remote.createdAt || remote.timestamp || 0).getTime() || 0;
+  const winner = remoteTime > localTime ? remote : local;
+  const other = winner === local ? remote : local;
+  const merged = {...other, ...winner};
+  merged._id = String(local._id || remote._id || stableMessageId(local) || stableMessageId(remote));
+  if (local.fileMeta || remote.fileMeta) merged.fileMeta = mergeAttachment(local.fileMeta, remote.fileMeta);
+  // Preserve deletion and delivery metadata from either replica while keeping the newest content.
+  if (local.deletedAt || remote.deletedAt) {
+    const deleted = [local, remote].filter(item => item.deletedAt)
+      .sort((a, b) => (new Date(b.deletedAt).getTime() || 0) - (new Date(a.deletedAt).getTime() || 0))[0];
+    merged.deletedAt = deleted.deletedAt;
+    merged.deletedBy = deleted.deletedBy || merged.deletedBy;
+  }
+  merged.pendingDeliveryTo = [...new Set([...(local.pendingDeliveryTo || []), ...(remote.pendingDeliveryTo || [])].map(String))];
+  return merged;
+}
+
+/** Add messages from another device without deleting messages already cached here. */
+export function mergeRoomMessages(username: string, roomId: string, incoming: any[]) {
+  const merged = new Map<string, any>();
+  for (const message of [...loadRoomMessages(username, roomId), ...(Array.isArray(incoming) ? incoming : [])]) {
+    const id = stableMessageId(message);
+    if (!id) continue;
+    const normalized = message?._id ? message : {...message, _id: id};
+    merged.set(id, mergeMessage(merged.get(id), normalized));
+  }
+  saveRoomMessages(username, roomId, [...merged.values()]);
+  return loadRoomMessages(username, roomId);
+}
+
+export function updateCachedMediaLocalUri(username: string, fileUrl: string, localUri: string) {
+  if (!username || !fileUrl || !localUri) return;
+  for (const roomId of loadCachedRoomIds(username)) {
+    const messages = loadRoomMessages(username, roomId);
+    let changed = false;
+    const next = messages.map(message => {
+      const meta = message?.fileMeta;
+      if (!meta) return message;
+      let nextMeta = meta;
+      if (String(meta.fileUrl || '') === fileUrl && meta.localUri !== localUri) {
+        nextMeta = {...nextMeta, localUri};
+        changed = true;
+      }
+      if (Array.isArray(meta.images)) {
+        const images = meta.images.map((image: any) => {
+          if (String(image?.fileUrl || '') !== fileUrl || image.localUri === localUri) return image;
+          changed = true;
+          return {...image, localUri};
+        });
+        if (images !== meta.images) nextMeta = {...nextMeta, images};
+      }
+      return changed ? {...message, fileMeta: nextMeta} : message;
+    });
+    if (changed) saveRoomMessages(username, roomId, next);
+  }
+}
+
 export function addLocalUnreadMessage(username: string, roomId: string, messageId: string) {
   if (!username || !roomId || !messageId) return false;
   try {

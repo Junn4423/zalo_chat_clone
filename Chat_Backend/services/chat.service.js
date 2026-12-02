@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Message from '../models/Message.js';
 import User from '../models/User.js';
 import Room from '../models/Room.js';
+import ChatPreference from '../models/ChatPreference.js';
 import { getContext, runWithContext } from '../utils/context.js';
 import { assertCanContactInRoom } from './contact-policy.service.js';
 import {normalizeGroupPoll, serializeGroupPoll} from './groupPoll.service.js';
@@ -114,14 +115,29 @@ export const saveMessage = async ({ roomId, userId, content, type = 'text', file
 
 // New message payloads are not chat history on the server. Only recipients
 // without an active socket in the room get a temporary database delivery row.
-export const saveMessageForDelivery = async ({io, room, messageData}) => {
+export const saveMessageForDelivery = async ({io, room, messageData, senderSocketId}) => {
   const roomId = String(room._id || room.id);
   const senderId = String(messageData.userId);
   const recipientIds = [...new Set((room.participants || []).map(String).filter(id => id !== senderId))];
-  const connectedSockets = await io.in(roomId).fetchSockets();
-  const onlineIds = new Set(connectedSockets.map(peer => String(peer.userId || peer.data?.userId || '')).filter(Boolean));
-  const pendingDeliveryTo = recipientIds.filter(recipientId => !onlineIds.has(recipientId));
-  const onlineRecipients = recipientIds.filter(recipientId => onlineIds.has(recipientId));
+  const [roomSockets, accountSocketGroups, hiddenPreferences] = await Promise.all([
+    io.in(roomId).fetchSockets(),
+    Promise.all([...new Set([...recipientIds, senderId])].map(async userId => [userId, await io.in(userId).fetchSockets()])),
+    ChatPreference.find({roomId, userId: {$in: [...recipientIds, senderId]}, hidden: true}).distinct('userId'),
+  ]);
+  const socketsByUserId = new Map(accountSocketGroups);
+  const roomOnlineIds = new Set(roomSockets.map(peer => String(peer.userId || peer.data?.userId || '')).filter(Boolean));
+  const hiddenUserIds = new Set(hiddenPreferences.map(String));
+  // A visible account session can receive messages even when its chat panel has
+  // not joined the room yet. Hidden chats still require a room join and access
+  // token, so they are queued until an authorized device opens the conversation.
+  const onlineRecipients = recipientIds.filter(recipientId =>
+    roomOnlineIds.has(recipientId)
+    || (!hiddenUserIds.has(recipientId) && (socketsByUserId.get(recipientId) || []).length > 0));
+  const pendingDeliveryTo = recipientIds.filter(recipientId => !onlineRecipients.includes(recipientId));
+  const onlineSenderDevices = (socketsByUserId.get(senderId) || []).filter(peer =>
+    peer.id !== senderSocketId
+    && String(peer.userId || peer.data?.userId || '') === senderId
+    && (!hiddenUserIds.has(senderId) || peer.rooms.has(roomId)));
   const savedMessage = await saveMessage({
     ...messageData,
     pendingDeliveryTo,
@@ -130,12 +146,14 @@ export const saveMessageForDelivery = async ({io, room, messageData}) => {
     relayExpiresAt: null,
     persist: pendingDeliveryTo.length > 0,
   });
-  if (messageData.fileMeta?.fileUrl && onlineRecipients.length) {
+  if (messageData.fileMeta?.fileUrl && (onlineRecipients.length || onlineSenderDevices.length)) {
     registerOnlineLocalFileTransfers({
       messageId: savedMessage._id,
       roomId,
       senderId,
-      recipientIds: onlineRecipients,
+      // Files remain on-device. Relay them to the sender's other logged-in
+      // devices as well so a same-account desktop can request the local copy.
+      recipientIds: [...new Set([...onlineRecipients, ...(onlineSenderDevices.length ? [senderId] : [])])],
       fileMeta: messageData.fileMeta,
     });
   }
@@ -166,7 +184,14 @@ export const saveMessageForDelivery = async ({io, room, messageData}) => {
       createdAt: savedMessage.timestamp,
     },
   };
-  io.to(roomId).emit('receiveMessage', payload);
+  // Socket.IO broadcasts to the union of target rooms, so a socket joined to
+  // both its account room and chat room receives the event only once.
+  let delivery = io.to(roomId);
+  onlineRecipients.forEach(recipientId => {
+    if (!hiddenUserIds.has(recipientId)) delivery = delivery.to(recipientId);
+  });
+  if (onlineSenderDevices.length && !hiddenUserIds.has(senderId)) delivery = delivery.to(senderId);
+  delivery.emit('receiveMessage', payload);
   return {savedMessage, payload, pendingDeliveryTo: queuedFor};
 };
 

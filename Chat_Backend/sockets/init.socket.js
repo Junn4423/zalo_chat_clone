@@ -8,6 +8,7 @@ import { handleMediasoupEvents } from "./handlers/mediasoup.socket.js";
 import 'dotenv/config';
 import { handleOnlineEvents } from "./handlers/online.socket.js";
 import {handleFileTransferEvents} from "./handlers/fileTransfer.socket.js";
+import {handleDeviceSyncEvents} from "./handlers/deviceSync.socket.js";
 
 let ioInstance = null; // biến global
 
@@ -16,7 +17,12 @@ const IP = process.env.SERVER_IP || "localhost";
 export const initSocket = (server) => {
   const io = new Server(server, {
     cors: {
-      origin: ["https://login.sof.com.vn", "http://192.168.1.82", "http://localhost", "http://127.0.0.1"],
+      origin(origin, callback) {
+        const allowed = new Set(['https://login.sof.com.vn', 'http://192.168.1.82', 'http://tauri.localhost']);
+        const localWebOrigin = typeof origin === 'string' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+        if (!origin || allowed.has(origin) || localWebOrigin) return callback(null, true);
+        return callback(null, false);
+      },
       methods: ["GET", "POST"],
     },
     maxHttpBufferSize: 500 * 1024 * 1024,
@@ -30,6 +36,7 @@ export const initSocket = (server) => {
     handleRoomEvents(socket, io);
     handleMessageEvents(socket, io);
     handleFileTransferEvents(socket, io);
+    handleDeviceSyncEvents(socket, io);
     handleCallEvents(socket, io);
     handleMediasoupEvents(socket, io); handleOnlineEvents(socket, io);
   });

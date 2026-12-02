@@ -165,6 +165,7 @@ export const forwardChatMessage = async (messageId: string, targetRoomId: string
 export type GroupPinnedMessage = {
   _id: string;
   userId: string;
+  pinnedMessageUnavailable?: boolean;
   content?: string;
   type?: string;
   timestamp?: string;

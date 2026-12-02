@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": false,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "baseUrl": ".",
+    "paths": {
+      "react-native": ["src/shims/react-native.tsx"],
+      "react-native-mmkv": ["src/shims/mmkv.ts"],
+      "@react-native-async-storage/async-storage": ["src/shims/asyncStorage.ts"],
+      "react-native-webrtc": ["src/shims/webrtc.tsx"],
+      "react-native-fs": ["src/shims/rnfs.ts"],
+      "@react-native-documents/picker": ["src/shims/documentPicker.ts"],
+      "react-native-image-picker": ["src/shims/imagePicker.ts"],
+      "react-native-camera-kit": ["src/shims/cameraKit.tsx"],
+      "react-native-permissions": ["src/shims/permissions.ts"],
+      "react-native-sound": ["src/shims/sound.ts"],
+      "react-native-video": ["src/shims/video.tsx"],
+      "react-native-push-notification": ["src/shims/pushNotifications.ts"],
+      "react-native-image-viewing": ["src/shims/imageViewing.tsx"],
+      "react-native-vector-icons/FontAwesome": ["src/shims/FontAwesome.tsx"],
+      "react-native-safe-area-context": ["src/shims/safeArea.tsx"],
+      "@react-navigation/native": ["src/shims/navigation.ts"]
+    },
+    "types": ["vite/client"]
+  },
+  "include": ["src/main.tsx", "src/DesktopApp.tsx", "src/shims"]
+}

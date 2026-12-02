@@ -81,9 +81,19 @@ const app = express();
 const server = createServer(app);
 const port = process.env.PORT || 5070;
 const IP = process.env.SERVER_IP || 'localhost';
+const allowedCorsOrigins = new Set([
+  'https://login.sof.com.vn',
+  'http://192.168.1.82',
+  'http://tauri.localhost',
+]);
+const allowCorsOrigin = (origin, callback) => {
+  const localWebOrigin = typeof origin === 'string' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  if (!origin || allowedCorsOrigins.has(origin) || localWebOrigin) return callback(null, true);
+  return callback(null, false);
+};
 const corsOptions = {
-  origin: ['https://login.sof.com.vn', 'http://192.168.1.82', 'http://localhost', 'http://127.0.0.1'],
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  origin: allowCorsOrigin,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   credentials: true, // Cho phép cookie từ frontend
 };
 

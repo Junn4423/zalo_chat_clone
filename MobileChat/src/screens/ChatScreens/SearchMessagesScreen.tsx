@@ -4,12 +4,58 @@ import type {StackScreenProps} from '@react-navigation/stack';
 import Icon from 'react-native-vector-icons/FontAwesome';
 import {MainTabsParamList} from '../../types/navigation';
 import {getMessageContext, searchRoomMessages} from '../../services/ChatAPI/api';
+import {loadRoomMessages} from '../../services/ChatAPI/offlineCache';
 import {useAuthStore} from '../../auth/store/login.store';
 import {API_ORIGIN} from '../../contents/Api_URL';
 import {getLocalMediaUri} from '../../services/ChatAPI/localMedia';
+import {openAttachment} from '../../services/ChatAPI/openAttachment';
 
-type Result = Awaited<ReturnType<typeof searchRoomMessages>>['messages'][number];
+type ApiResult = Awaited<ReturnType<typeof searchRoomMessages>>['messages'][number];
+type Result = Omit<ApiResult, 'fileMeta'> & {fileMeta?: NonNullable<ApiResult['fileMeta']> & {localUri?: string; fileType?: string; fileSize?: number}};
 type Props = StackScreenProps<MainTabsParamList, 'SearchMessages'>;
+
+const mergeResults = (...groups: Result[][]) => {
+  const byId = new Map<string, Result>();
+  for (const group of groups) for (const item of group) {
+    if (!item?._id) continue;
+    const id = String(item._id);
+    const previous = byId.get(id);
+    const fileMeta = previous?.fileMeta || item.fileMeta
+      ? {...previous?.fileMeta, ...item.fileMeta, localUri: item.fileMeta?.localUri || previous?.fileMeta?.localUri}
+      : undefined;
+    byId.set(id, {...previous, ...item, _id: id, ...(fileMeta ? {fileMeta} : {})});
+  }
+  return [...byId.values()].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+};
+
+const getLocalMatches = (username: string | undefined, roomId: string, query: string): Result[] => {
+  if (!username) return [];
+  const needle = query.toLocaleLowerCase();
+  return loadRoomMessages(username, roomId)
+    .filter((item: any) => !item?.deletedAt && !(Array.isArray(item?.deletedFor) && item.deletedFor.includes(username)))
+    .map((item: any) => ({
+      ...item,
+      _id: String(item._id || ''),
+      userId: String(item.userId || item.senderId || ''),
+      content: String(item.content || ''),
+      timestamp: String(item.timestamp || item.createdAt || ''),
+    } as Result))
+    .filter(item => item._id && (`${item.content} ${item.fileMeta?.fileName || ''}`).toLocaleLowerCase().includes(needle));
+};
+
+const getLocalContext = (username: string | undefined, roomId: string, targetId: string): Result[] => {
+  if (!username) return [];
+  const messages = loadRoomMessages(username, roomId) as Result[];
+  const index = messages.findIndex(item => String(item?._id) === String(targetId));
+  if (index < 0) return [];
+  return messages.slice(Math.max(0, index - 10), index + 11).map((item: any) => ({
+    ...item,
+    _id: String(item._id || ''),
+    userId: String(item.userId || item.senderId || ''),
+    content: String(item.content || ''),
+    timestamp: String(item.timestamp || item.createdAt || ''),
+  } as Result));
+};
 
 export default function SearchMessagesScreen({route}: Props) {
   const [input, setInput] = useState('');
@@ -30,12 +76,13 @@ export default function SearchMessagesScreen({route}: Props) {
   useEffect(() => {
     let active = true;
     if (!targetId) { setContext([]); return; }
-    setContext([]);
+    const localContext = getLocalContext(username, route.params.chatId, targetId);
+    setContext(localContext);
     getMessageContext(route.params.chatId, targetId).then(data => {
-      if (active) setContext(data.messages);
-    }).catch(() => { if (active) setError('Không thể tải nội dung cuộc trò chuyện.'); });
+      if (active) setContext(mergeResults(localContext, data.messages).reverse());
+    }).catch(() => { if (active && !localContext.length) setError('Không thể tải nội dung cuộc trò chuyện.'); });
     return () => { active = false; };
-  }, [route.params.chatId, targetId]);
+  }, [route.params.chatId, targetId, username]);
 
   const search = async () => {
     const query = input.trim();
@@ -44,9 +91,16 @@ export default function SearchMessagesScreen({route}: Props) {
     if (!query) { setLoading(false); return; }
     setLoading(true);
     try {
-      const data = await searchRoomMessages(route.params.chatId, query);
+      const localMatches = getLocalMatches(username, route.params.chatId, query);
+      let data: Awaited<ReturnType<typeof searchRoomMessages>>;
+      try { data = await searchRoomMessages(route.params.chatId, query); }
+      catch (error) {
+        if (!localMatches.length) throw error;
+        data = {messages: [], total: 0, page: 1, hasMore: false};
+      }
       if (id !== searchId.current) return;
-      setMatches(data.messages); setPage(data.page); setTotal(data.total); setHasMore(data.hasMore);
+      const merged = mergeResults(localMatches, data.messages);
+      setMatches(merged); setPage(data.page); setTotal(Math.max(data.total, merged.length)); setHasMore(data.hasMore);
     } catch {
       if (id === searchId.current) setError('Không thể tìm tin nhắn. Vui lòng thử lại.');
     } finally {
@@ -62,9 +116,10 @@ export default function SearchMessagesScreen({route}: Props) {
     try {
       const data = await searchRoomMessages(route.params.chatId, term, page + 1);
       if (id !== searchId.current) return;
-      const added = data.messages.filter(item => !matches.some(old => old._id === item._id));
-      setMatches([...matches, ...added]); setPage(data.page); setHasMore(data.hasMore); setTotal(data.total);
-      if (added.length) setIndex(matches.length);
+      const currentId = matches[index]?._id;
+      const merged = mergeResults(matches, data.messages);
+      setMatches(merged); setPage(data.page); setHasMore(data.hasMore); setTotal(Math.max(data.total, merged.length));
+      if (currentId) setIndex(Math.min(merged.findIndex(item => item._id === currentId) + 1, merged.length - 1));
     } catch {
       if (id === searchId.current) setError('Không thể tải thêm kết quả. Vui lòng thử lại.');
     } finally {
@@ -97,8 +152,9 @@ export default function SearchMessagesScreen({route}: Props) {
               if (url) {
                 const accountId = String(username || '');
                 const target = getLocalMediaUri(accountId, url)
-                  || (url.startsWith('http') ? url : `${API_ORIGIN}${url.startsWith('/') ? url : `/${url}`}`);
-                Linking.openURL(target).catch(() => setError('Không thể mở tệp.'));
+                  || (/^mobilechat-file:/i.test(url) ? url : url.startsWith('http') ? url : `${API_ORIGIN}${url.startsWith('/') ? url : `/${url}`}`);
+                void openAttachment(target, item.fileMeta?.fileName, item.fileMeta?.fileType)
+                  .catch(() => setError('Không thể mở tệp.'));
               }
             }}>{item.fileMeta.fileName}</Text>}
             <Text style={styles.time}>{new Date(item.timestamp).toLocaleString()}</Text>

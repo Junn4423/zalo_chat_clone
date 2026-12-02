@@ -17,6 +17,7 @@ import type {NotificationPreferences} from "../../services/notificationPreferenc
 import FriendInviteModal from '../../components/FriendInviteModal';
 import {launchImageLibrary} from 'react-native-image-picker';
 import {avatarColorFor, initialsFor, resolveAvatarUri} from '../../utils/avatar';
+import {openDeviceSync} from '../../services/ChatAPI/deviceSync';
 
 
 type Props = {
@@ -193,6 +194,13 @@ export default function UserScreen({ onLogout }: Props) {
       title: "Cài đặt",
       description: "Tuỳ chỉnh ứng dụng",
       onPress: openAppSettings,
+    },
+    {
+      key: "deviceSync",
+      icon: "exchange",
+      title: "Đồng bộ thiết bị",
+      description: "Gộp tin nhắn và file giữa điện thoại, máy tính",
+      onPress: openDeviceSync,
     },
     {
       key: "privacy",

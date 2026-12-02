@@ -295,7 +295,17 @@ const loadGroupPins = async (room, userId) => {
     deletedAt: null,
     deletedFor: {$ne: userId},
   }).select('+poll.ballots').sort({timestamp: -1, _id: -1}).lean();
-  return messages.map(message => serializePollMessage(message, userId));
+  const messagesById = new Map(messages.map(message => [String(message._id), serializePollMessage(message, userId)]));
+  // Online messages are deliberately not retained by the server. Keep only
+  // their ObjectId in Room.pinnedMessageIds and let each device hydrate the
+  // preview from its own local history.
+  return ids.map(id => messagesById.get(String(id)) || {
+    _id: String(id),
+    pinnedMessageUnavailable: true,
+    userId: '',
+    content: '',
+    type: 'text',
+  });
 };
 
 export const getGroupPins = async (req, res) => {
@@ -320,16 +330,26 @@ export const pinGroupMessage = async (req, res) => {
       deletedAt: null,
       deletedFor: {$ne: req.userId},
     }).select('_id').lean();
-    if (!message) return res.status(404).json({error: 'Không tìm thấy tin nhắn trong nhóm này'});
+    if (!message) {
+      // A missing Message row is expected for a live message that was already
+      // saved on the participants' devices and removed from the offline relay.
+      // Reject IDs that still resolve to another room or deleted content.
+      const existingMessage = await Message.findById(messageId).select('roomId deletedAt deletedFor').lean();
+      if (existingMessage && (
+        String(existingMessage.roomId) !== String(room._id)
+        || existingMessage.deletedAt
+        || (existingMessage.deletedFor || []).map(String).includes(String(req.userId))
+      )) return res.status(404).json({error: 'Không tìm thấy tin nhắn trong phòng này'});
+    }
 
     const updated = await Room.updateOne(
       {_id: room._id, participants: req.userId, type: {$in: ['group', 'one-to-one']}, deletedAt: null},
-      {$addToSet: {pinnedMessageIds: message._id}},
+      {$addToSet: {pinnedMessageIds: new mongoose.Types.ObjectId(messageId)}},
     );
     if (!updated.matchedCount) return res.status(403).json({error: 'Bạn không còn quyền truy cập nhóm này'});
     const updatedRoom = await Room.findById(room._id).lean();
     const messages = await loadGroupPins(updatedRoom || room, req.userId);
-    const payload = {roomId: String(room._id), messageId: String(message._id), action: 'pin', updatedBy: String(req.userId)};
+    const payload = {roomId: String(room._id), messageId, action: 'pin', updatedBy: String(req.userId)};
     req.app.get('io')?.to(String(room._id)).emit('groupPinUpdated', payload);
     res.json({success: true, ...payload, messages});
   } catch (error) {

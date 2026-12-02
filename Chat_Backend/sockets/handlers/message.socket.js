@@ -108,6 +108,7 @@ async function handleSendMessageTo(socket, io, { roomId, message, type = "text",
         io,
         room,
         messageData,
+        senderSocketId: socket.id,
       });
       if (savedMessage.deduplicated) socket.emit("receiveMessage", payload);
 

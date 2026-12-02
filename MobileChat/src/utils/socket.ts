@@ -4,6 +4,7 @@ import {useAuthStore} from '../auth/store/login.store';
 import {cacheMessageMedia, createLocalFileTransferUrl, getLocalFileTransferId, getLocalMediaFileInfo, hasUncachedMedia, keepPickedAttachmentLocal, LOCAL_FILE_CHUNK_BYTES, readLocalMediaChunk, rememberLocalMedia, writeIncomingMediaChunk, type MediaMessage} from '../services/ChatAPI/localMedia';
 import {addLocalUnreadMessage, loadCachedRoomIds, loadRoomMessages, saveRoomMessages} from '../services/ChatAPI/offlineCache';
 import {useUnreadStore} from '../store/unreadStore';
+import {attachDeviceSyncSocket, detachDeviceSyncSocket} from '../services/ChatAPI/deviceSync';
 
 export async function uploadFiles(files: Array<{ uri: string, name: string, type: string, duration?: number; size?: number }>, roomId: string, replyToId?: string, replyToPreview?: OutboxMessage['replyToPreview']): Promise<any | null> {
   try {
@@ -70,6 +71,7 @@ const outboxWaiters = new Map<string, {resolve: (value: any) => void; reject: (e
 const receivedMessageWrites = new Map<string, Promise<void>>();
 const activeFileTransfers = new Set<string>();
 const localMediaReadyListeners = new Set<(value: {roomId: string; messageId: string}) => void>();
+const localReceiveMessageListeners = new Set<(value: any) => void>();
 
 export function onLocalMediaReady(listener: (value: {roomId: string; messageId: string}) => void) {
   localMediaReadyListeners.add(listener);
@@ -311,6 +313,11 @@ export const connectSocket = (
 
     const accountId = normalizedUserId;
     const token = String(chatToken || '');
+    attachDeviceSyncSocket(createdSocket, accountId, (roomId, message) => {
+      const imported = {...message, roomId, from: String(message.userId || message.from || ''), deviceSyncImport: true};
+      localReceiveMessageListeners.forEach(listener => listener(imported));
+      if (message?._id) localMediaReadyListeners.forEach(listener => listener({roomId, messageId: String(message._id)}));
+    });
     createdSocket.on('receiveMessage', message => {
       if (socket === createdSocket && outboxAccountId === accountId) {
         void Promise.resolve().then(() => persistReceivedSocketMessage(accountId, message, token));
@@ -380,6 +387,7 @@ export const disconnectSocket = () => {
   outboxAccountId = '';
   const previousSocket = socket;
   socket = null;
+  detachDeviceSyncSocket(previousSocket || undefined);
   if (previousSocket) {
     previousSocket.disconnect();
     outboxWaiters.forEach(waiter => waiter.resolve({queued: true}));
@@ -458,8 +466,18 @@ export const getFileType = (fileType: string): "image" | "video" | "audio" | "fi
 };
 
 export function onReceiveMessage(callback: (data: any) => void) {
-  if (!socket) return;
-  socket.on("receiveMessage", callback);
+  localReceiveMessageListeners.add(callback);
+  socket?.on("receiveMessage", callback);
+}
+
+export function offReceiveMessage(handler?: (data: any) => void) {
+  if (handler) {
+    localReceiveMessageListeners.delete(handler);
+    socket?.off('receiveMessage', handler);
+  } else {
+    localReceiveMessageListeners.clear();
+    socket?.off('receiveMessage');
+  }
 }
 
 export function requestPendingMessages(roomId?: string) {
@@ -472,17 +490,6 @@ export function requestPendingMessages(roomId?: string) {
 }
 
 // Hủy đăng ký sự kiện nhận tin nhắn
-export function offReceiveMessage(handler?: (data: any) => void) {
-  if (!socket) return;
-  if (handler) {
-    socket.off("receiveMessage", handler);
-  } else {
-    socket.off("receiveMessage");
-  }
-}
-
-
-
 // Gửi tín hiệu WebRTC qua socket (offer/answer/candidate)
 export function sendWebRTCSignal(roomId: string, signal: any) {
   console.log("Emitting webrtc-signal", roomId, signal);
@@ -609,7 +616,6 @@ export function cleanupAllSocketHandlers() {
   if (!socket) return;
 
   console.log("🧹 Cleaning up all socket handlers");
-  socket.off("receiveMessage");
   socket.off("messageUpdated");
   socket.off("messageDeleted");
   socket.off("messageHidden");

@@ -10,6 +10,7 @@ import CallsScreen from '../screens/Calls/CallsScreen';
 import {getFocusedRouteNameFromRoute} from '@react-navigation/native';
 import {NativeModules, StyleSheet, useWindowDimensions} from 'react-native';
 import {useUnreadStore} from '../store/unreadStore';
+import DeviceSyncManager from '../components/DeviceSyncManager';
 
 type MainTabsProps = {
   onLogout: () => void;
@@ -35,7 +36,7 @@ export default function MainTabs({ onLogout }: MainTabsProps) {
     : {backgroundColor: '#fff', borderTopColor: '#edf0f3'};
 
   return (
-    <CallProvider><Tab.Navigator screenOptions={{
+    <CallProvider><DeviceSyncManager /><Tab.Navigator screenOptions={{
       tabBarActiveTintColor: '#1683ed',
       tabBarInactiveTintColor: '#8a939d',
       tabBarLabelStyle: {fontSize: 11},

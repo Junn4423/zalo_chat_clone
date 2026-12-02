@@ -21,6 +21,7 @@ import {
   onAllMessagesRead,
   onMessageRead,
   onReceiveMessage,
+  offReceiveMessage,
   requestPendingMessages,
   cleanupAllSocketHandlers,
   onGroupCreated,
@@ -120,6 +121,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const mutedRoomIdsRef = useRef<Set<string>>(new Set());
   const muteExpiryRef = useRef<Record<string, string | null>>({});
   const handlersSetupRef = useRef<boolean>(false);
+  const messageHandlerRef = useRef<((message: any) => void) | null>(null);
   const isReloadingRef = useRef(false);
   const detectNewUserTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const fetchDataRef = useRef<(() => Promise<void>) | null>(null);
@@ -719,7 +721,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
           }
         }
       }
-      if (msg.serverBacked === false && accountId && messageRoomId && messageId && senderId && senderId !== accountId) {
+      if (!msg.deviceSyncImport && msg.serverBacked === false && accountId && messageRoomId && messageId && senderId && senderId !== accountId) {
         if (isOpenConversation) {
           markLocalMessageRead(accountId, messageRoomId, messageId);
           resetUnreadCount(messageRoomId);
@@ -730,7 +732,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       console.log("=== Nhận tin nhắn mới ===", msg);
       noteSocketListMutation();
       
-      if (msg.from !== auth?.user?.username) {
+      if (!msg.deviceSyncImport && msg.from !== auth?.user?.username) {
         const muteRoomId = String(msg.roomId);
         const expiry = muteExpiryRef.current[muteRoomId];
         const isMuted = mutedRoomIdsRef.current.has(muteRoomId) && (!expiry || new Date(expiry).getTime() > Date.now());
@@ -858,6 +860,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       }
     };
     
+    messageHandlerRef.current = messageHandler;
     onReceiveMessage(messageHandler);
     requestPendingMessages();
 
@@ -1107,6 +1110,10 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       if (socket && socketReconnectHandlerRef.current) {
         socket.off('connect', socketReconnectHandlerRef.current);
         socketReconnectHandlerRef.current = null;
+      }
+      if (messageHandlerRef.current) {
+        offReceiveMessage(messageHandlerRef.current);
+        messageHandlerRef.current = null;
       }
       // Cleanup handlers khi component unmount
       cleanupAllSocketHandlers();

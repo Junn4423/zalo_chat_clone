@@ -1,0 +1,62 @@
+{
+  "auth/screens/LoginScreen.tsx": {
+    "reason": "Uses the Desktop local storage adapter for remembered login.",
+    "mobileSha256": "87269c2a06063a9bfed5113cd55a436f9f343d41e7a64ff24a64d371926edbea",
+    "desktopSha256": "ae607433195366cd92e27c10d4c52741f7df5710189eac24a7c9c13243363cd6"
+  },
+  "calls/CallProvider.tsx": {
+    "reason": "Preserves a pending media renegotiation across polite-peer offer rollback and adds desktop-specific audio routing and incoming-call notification bridge types.",
+    "mobileSha256": "346d7c796fed832de3382c3a9bdc60f406c923c692aeecabb7a24e376dac5f99",
+    "desktopSha256": "1a641a48893913f3f720ce3b75ccbae4f5c7dd62586eb0920e88fc55f81653ae"
+  },
+  "components/QrScannerModal.tsx": {
+    "reason": "Adds image-file QR scanning when a desktop webcam is unavailable.",
+    "mobileSha256": "ff59fcb5863ebd6ee81e1bea5dc174c702ae8d1aa0d4b43dc6379c88577b69df",
+    "desktopSha256": "a5cd7814ffb59c10c2f78b12ad05cf49e74b9441326c3a4214c81df40325e122"
+  },
+  "screens/Calls/CallsScreen.tsx": {
+    "reason": "Carries the peer avatar into the Desktop conversation route.",
+    "mobileSha256": "ca8d1e9c9c81deb47150badbc35be85900d675aa406abe9ff500e2109dd35ac3",
+    "desktopSha256": "60a8867511f8bf1bd65774e381718d043ff535fe92cbd1d7801b36503fad835b"
+  },
+  "screens/ChatScreens/ChatDetailScreen.tsx": {
+    "reason": "Resolves local IndexedDB files and adds browser voice, location, and attachment handling.",
+    "mobileSha256": "babf23286aeec9e0d87b16eb7540c66dd5e5105c43b5ac7f3d6b368dd6c92526",
+    "desktopSha256": "7bfe0f40d6db9ee673a994f7e7972d0895422fa1ba7fef0dda076e8dee872315"
+  },
+  "screens/ChatScreens/ChatListScreen.tsx": {
+    "reason": "Adds desktop context-menu actions, notification behavior, and route metadata.",
+    "mobileSha256": "7018e90f33b3bc086a64727b71feaf369baa1e452d51c02fba3111228a430a09",
+    "desktopSha256": "3a17b3d381b281aa8bc51187b568d9e2bd023a78a4fc4ddb89c097cdc448207e"
+  },
+  "screens/ChatScreens/SearchMessagesScreen.tsx": {
+    "reason": "Opens local desktop attachments with the stored local path and auth header.",
+    "mobileSha256": "183c85e2dc04b35fd2b836ce43c1a83e318f87078a28bbac3cda2593c7fdee52",
+    "desktopSha256": "91aa1057ade7f6a949d9aae95ddd32004ad25aca1133528d55d49282bc33e31a"
+  },
+  "screens/ChatScreens/SharedItemsScreen.tsx": {
+    "reason": "Resolves local desktop attachment paths for shared items.",
+    "mobileSha256": "48d9b1ad07720f8c07d38bb82a0dd1d94feec2162b99477bc86ece62bcc8992a",
+    "desktopSha256": "fee974e6243dd95ea58f80710796f3ba0293120c2caacef6ff3c949affbd6cdc"
+  },
+  "screens/Directory/DirectoryScreen.tsx": {
+    "reason": "Carries avatar and peer identity into the Desktop conversation route.",
+    "mobileSha256": "019e9c1d920f3a951ee41e3a429e3f092ab9b6d7ad6dec385349abccbf29e70c",
+    "desktopSha256": "718e0771e64444e677d78320dbb416025e20df9c0d260609e944c99af6f93ef4"
+  },
+  "screens/User/UserScreen.tsx": {
+    "reason": "Requests Windows notification permission through the Desktop adapter.",
+    "mobileSha256": "3b6cbb9cc00a81130ab9526f658091585a141d1338096cbccc5cf93abce1da4d",
+    "desktopSha256": "e4e2d7b720bc59a1b1ad7a582bec650bec867ddee3a7c0f621ab3df125127c99"
+  },
+  "services/ChatAPI/localMedia.ts": {
+    "reason": "Persists browser-picked and received media in Desktop IndexedDB/app data.",
+    "mobileSha256": "40c31bec822bc0959a46eabf085ec23b94ef3158eb4a0e4277e67384d697ed60",
+    "desktopSha256": "44ddb9d7e465217f35220c7fb908fb65959491fbe78444a76162a2ab255f3647"
+  },
+  "services/UserAPI/api.ts": {
+    "reason": "Converts browser-selected avatars to multipart File uploads.",
+    "mobileSha256": "1257f291ee4b288e531192cde6cb74a3ec6168fb9f0710e0316446d7b7112d8d",
+    "desktopSha256": "a3ace509903df182acc19c5a8d31d5aab86e4bebc17553c44ddfd9b348f65b0f"
+  }
+}

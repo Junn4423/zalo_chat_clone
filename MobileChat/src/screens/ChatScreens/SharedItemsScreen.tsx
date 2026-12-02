@@ -9,6 +9,8 @@ import {MainTabsParamList} from '../../types/navigation';
 import {API_ORIGIN} from '../../contents/Api_URL';
 import {useAuthStore} from '../../auth/store/login.store';
 import {cacheMessageMedia, getLocalMediaUri, type MediaMessage} from '../../services/ChatAPI/localMedia';
+import {loadRoomMessages} from '../../services/ChatAPI/offlineCache';
+import {openAttachment} from '../../services/ChatAPI/openAttachment';
 
 type Props = StackScreenProps<MainTabsParamList, 'SharedItems'>;
 type Kind = 'media' | 'file' | 'link';
@@ -19,6 +21,49 @@ const absoluteUrl = (url: string, accountId: string, localUri?: string) => {
   return /^https?:\/\//i.test(url) ? url : `${API_ORIGIN}${url.startsWith('/') ? url : `/${url}`}`;
 };
 const extractLinks = (content = '') => (content.match(/https?:\/\/[^\s<>]+/gi) || []).map(link => link.replace(/[.,!?;:]+$/, ''));
+const mergeItems = (...groups: SharedMessage[][]) => {
+  const byId = new Map<string, SharedMessage>();
+  for (const group of groups) for (const item of group) {
+    if (!item?._id) continue;
+    const id = String(item._id);
+    const previous = byId.get(id);
+    const fileMeta = previous?.fileMeta || item.fileMeta
+      ? {...previous?.fileMeta, ...item.fileMeta, localUri: item.fileMeta?.localUri || previous?.fileMeta?.localUri}
+      : undefined;
+    byId.set(id, {...previous, ...item, _id: id, ...(fileMeta ? {fileMeta} : {})});
+  }
+  return [...byId.values()].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+};
+const getLocalItems = (username: string | undefined, roomId: string, kind: Kind): SharedMessage[] => {
+  if (!username) return [];
+  const cached = loadRoomMessages(username, roomId);
+  const output: SharedMessage[] = [];
+  for (const message of cached) {
+    if (message?.deletedAt || (Array.isArray(message?.deletedFor) && message.deletedFor.includes(username))) continue;
+    const base = {
+      _id: String(message?._id || ''),
+      userId: String(message?.userId || message?.senderId || ''),
+      content: String(message?.content || ''),
+      timestamp: String(message?.timestamp || message?.createdAt || ''),
+    };
+    if (!base._id) continue;
+    if (kind === 'link') {
+      if (extractLinks(base.content).length) output.push(base);
+      continue;
+    }
+    const parentMeta = message?.fileMeta || {};
+    const attachments: any[] = Array.isArray(parentMeta.images) && parentMeta.images.length
+      ? parentMeta.images.map((attachment: any) => ({...attachment, fileType: attachment?.fileType || parentMeta.fileType}))
+      : parentMeta.fileUrl ? [parentMeta] : [];
+    attachments.forEach((attachment, index) => {
+      const type = String(attachment?.fileType || '').toLowerCase();
+      const isMedia = type.startsWith('image/') || type.startsWith('video/');
+      if (!attachment?.fileUrl || (kind === 'media' ? !isMedia : isMedia)) return;
+      output.push({...base, _id: attachments.length > 1 ? `${base._id}:${index}` : base._id, fileMeta: attachment});
+    });
+  }
+  return mergeItems(output);
+};
 
 export default function SharedItemsScreen({route}: Props) {
   const auth = useAuthStore(state => state.auth);
@@ -35,18 +80,41 @@ export default function SharedItemsScreen({route}: Props) {
   const load = async (selected: Kind, targetPage: number, id: number) => {
     setLoading(true); setError('');
     try {
-      const data = await getSharedItems(route.params.chatId, selected, targetPage);
+      const localItems = getLocalItems(auth?.user?.username, route.params.chatId, selected);
+      let data: Awaited<ReturnType<typeof getSharedItems>>;
+      try { data = await getSharedItems(route.params.chatId, selected, targetPage); }
+      catch (error) {
+        if (!localItems.length) throw error;
+        data = {messages: [], page: targetPage, hasMore: false};
+      }
       if (request.current !== id) return;
-      setItems(previous => targetPage === 1 ? data.messages : [...previous, ...data.messages.filter(item => !previous.some(old => old._id === item._id))]);
+      setItems(previous => targetPage === 1 ? mergeItems(localItems, data.messages) : mergeItems(previous, localItems, data.messages));
       const accountId = String(auth?.user?.username || '');
       if (accountId && auth?.token) {
         void Promise.all(data.messages.map(message => cacheMessageMedia(accountId, message as MediaMessage, auth.token)))
           .then(cached => {
             if (request.current !== id) return;
             const byId = new Map<string, MediaMessage>(cached.map(message => [String(message._id || ''), message] as const));
+            const attachmentByUrl = new Map<string, NonNullable<MediaMessage['fileMeta']>>();
+            cached.forEach(message => {
+              const meta = message.fileMeta;
+              if (!meta) return;
+              if (Array.isArray(meta.images)) {
+                meta.images.forEach(attachment => {
+                  if (attachment.fileUrl) attachmentByUrl.set(String(attachment.fileUrl), {...attachment, fileType: attachment.fileType || meta.fileType});
+                });
+              } else if (meta.fileUrl) attachmentByUrl.set(String(meta.fileUrl), meta);
+            });
             setItems(previous => previous.map(message => {
-              const replacement = byId.get(message._id);
-              return replacement?.fileMeta ? {...message, fileMeta: replacement.fileMeta} : message;
+              const parentId = message._id.split(':')[0];
+              const cachedAttachment = message.fileMeta?.fileUrl
+                ? attachmentByUrl.get(String(message.fileMeta.fileUrl))
+                : undefined;
+              const replacement = cachedAttachment || byId.get(parentId)?.fileMeta;
+              return replacement ? {
+                ...message,
+                fileMeta: {...message.fileMeta, ...replacement, localUri: replacement.localUri || message.fileMeta?.localUri},
+              } : message;
             }));
           })
           .catch(() => undefined);
@@ -65,7 +133,8 @@ export default function SharedItemsScreen({route}: Props) {
     return () => { request.current++; };
   }, [kind, route.params.chatId]);
 
-  const openUrl = (url: string) => Linking.openURL(url).catch(() => Alert.alert('Không thể mở nội dung', 'Vui lòng thử lại hoặc kiểm tra ứng dụng hỗ trợ tệp này.'));
+  const openUrl = (url: string, fileName?: string, mimeType?: string) => openAttachment(url, fileName, mimeType, auth?.token ? {Authorization: `Bearer ${auth.token}`} : undefined)
+    .catch(error => Alert.alert('Không thể mở nội dung', error?.message || 'Vui lòng thử lại hoặc kiểm tra ứng dụng hỗ trợ tệp này.'));
   const images = items.filter(item => item.fileMeta?.fileUrl && item.fileMeta?.fileType?.toLowerCase().startsWith('image/'))
     .map(item => ({uri: absoluteUrl(item.fileMeta!.fileUrl!, String(auth?.user?.username || ''), item.fileMeta?.localUri)}));
   const renderItem = ({item}: {item: SharedMessage}) => {
@@ -81,7 +150,7 @@ export default function SharedItemsScreen({route}: Props) {
     }}>
       {isVideo ? <View style={styles.videoPlaceholder}><Icon name="video-camera" size={28} color="#60788d" /><Icon name="play-circle" size={32} color="#fff" style={styles.playIcon} /></View> : <Image source={{uri: url}} style={styles.thumbnail} />}
     </TouchableOpacity>;
-    if (kind === 'file') return <TouchableOpacity style={styles.row} onPress={() => openUrl(url)}>
+    if (kind === 'file') return <TouchableOpacity style={styles.row} onPress={() => openUrl(String(item.fileMeta?.localUri || item.fileMeta?.fileUrl || url), item.fileMeta?.fileName, item.fileMeta?.fileType)}>
       <View style={styles.fileIcon}><Icon name="file-o" size={24} color="#2183ec" /></View>
       <View style={styles.rowContent}><Text style={styles.title} numberOfLines={2}>{item.fileMeta?.fileName || 'Tệp đính kèm'}</Text><Text style={styles.meta}>{item.userId} · {new Date(item.timestamp).toLocaleDateString()}</Text></View>
       <Icon name="angle-right" size={22} color="#9aa4ae" />

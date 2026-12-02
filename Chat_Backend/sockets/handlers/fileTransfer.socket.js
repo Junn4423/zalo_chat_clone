@@ -120,7 +120,10 @@ export function handleFileTransferEvents(socket, io) {
         throw Object.assign(new Error('Dữ liệu file chuyển không hợp lệ.'), {status: 400});
       }
 
-      const room = await Room.findOne({_id: roomId, participants: {$all: [senderId, recipientId]}, deletedAt: null})
+      const roomParticipants = recipientId === senderId
+        ? {participants: senderId}
+        : {participants: {$all: [senderId, recipientId]}};
+      const room = await Room.findOne({_id: roomId, ...roomParticipants, deletedAt: null})
         .select('_id').lean();
       if (!room) throw Object.assign(new Error('Không có quyền chuyển file trong phòng này.'), {status: 403});
       await assertChatRoomAccess({userId: senderId, roomId, token: data.hiddenChatAccessToken});

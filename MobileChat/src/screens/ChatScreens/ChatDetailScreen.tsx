@@ -23,6 +23,7 @@ import {uploadInChunks} from '../../utils/uploadInChunks';
 import {clearHiddenChatAccessToken, getHiddenChatAccessToken, setHiddenChatAccessToken} from '../../services/hiddenChatAccess';
 import {API_ORIGIN} from '../../contents/Api_URL';
 import {cacheMessageMedia, hasUncachedMedia, keepPickedAttachmentLocal, type MediaMessage} from '../../services/ChatAPI/localMedia';
+import {openAttachment} from '../../services/ChatAPI/openAttachment';
 
 const resolveApiAssetUrl = (value?: string | null) => {
   if (!value) return '';
@@ -157,6 +158,7 @@ function callStatusLabel(status?: string, content?: string) {
 }
 
 function groupPinPreview(message: any) {
+  if (message?.pinnedMessageUnavailable) return 'Tin nhắn chỉ lưu trên thiết bị';
   if (message?.deletedAt) return 'Tin nhắn đã được thu hồi';
   if (message?.type === 'image') {
     const count = Array.isArray(message.fileMeta?.images) ? message.fileMeta.images.length : 0;
@@ -253,6 +255,8 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   const [loadingForwardRooms, setLoadingForwardRooms] = useState(false);
   const [sending, setSending] = useState(false);
   const [messages, setMessages] = useState<any[]>([]);
+  const messagesRef = useRef<any[]>(messages);
+  messagesRef.current = messages;
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
   const [mentionQuery, setMentionQuery] = useState<{start: number; query: string} | null>(null);
   const composerInputRef = useRef<TextInput | null>(null);
@@ -334,6 +338,22 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     };
   }, [chatId]);
 
+  const hydrateGroupPins = useCallback((pins: any[]) => pins.map(pin => {
+    if (!pin?.pinnedMessageUnavailable) return pin;
+    const messageId = String(pin._id || '');
+    const localMessage = messagesRef.current.find(item => String(item?._id || '') === messageId)
+      || (auth?.user?.username
+        ? loadRoomMessages(auth.user.username, String(chatId)).find(item => String(item?._id || '') === messageId)
+        : null);
+    return localMessage ? {
+      ...localMessage,
+      _id: messageId,
+      userId: localMessage.userId || localMessage.from || '',
+      timestamp: localMessage.timestamp || localMessage.createdAt,
+      pinnedMessageUnavailable: false,
+    } : pin;
+  }), [auth?.user?.username, chatId]);
+
   const loadGroupPins = useCallback(async (showError = false) => {
     if (!chatId) {
       setGroupPins([]);
@@ -344,7 +364,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     setGroupPinsError(null);
     try {
       const result = await getGroupPins(String(chatId));
-      setGroupPins(Array.isArray(result.messages) ? result.messages : []);
+      setGroupPins(hydrateGroupPins(Array.isArray(result.messages) ? result.messages : []));
     } catch (error: any) {
       const detail = error?.response?.data?.error || 'Vui lòng kiểm tra kết nối rồi thử lại.';
       setGroupPinsError(detail);
@@ -352,7 +372,11 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
     } finally {
       setGroupPinsLoading(false);
     }
-  }, [chatId, isGroupChat]);
+  }, [chatId, hydrateGroupPins, isGroupChat]);
+
+  useEffect(() => {
+    setGroupPins(previous => hydrateGroupPins(previous));
+  }, [messages, hydrateGroupPins]);
 
   const stopLocalTyping = useCallback(() => {
     if (localTypingTimerRef.current) clearTimeout(localTypingTimerRef.current);
@@ -1556,7 +1580,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       const result = isPinned
         ? await unpinGroupMessage(String(chatId), messageId)
         : await pinGroupMessage(String(chatId), messageId);
-      setGroupPins(Array.isArray(result.messages) ? result.messages : []);
+      setGroupPins(hydrateGroupPins(Array.isArray(result.messages) ? result.messages : []));
       if (closeActions) closeMessageActions();
     } catch (error: any) {
       Alert.alert(isPinned ? 'Không bỏ ghim được' : 'Không ghim được tin nhắn', error?.response?.data?.error || error?.message || 'Vui lòng thử lại.');
@@ -1568,6 +1592,13 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   const openPinnedMessage = async (pinned: any) => {
     if (!pinned?._id) return;
     const messageId = String(pinned._id);
+    const localMessage = !pinned.pinnedMessageUnavailable ? pinned : messagesRef.current.find(item => String(item?._id || '') === messageId);
+    if (localMessage) {
+      setMessages(previous => mergeMessages(previous, [localMessage]));
+      setGroupBoardVisible(false);
+      requestAnimationFrame(() => requestAnimationFrame(() => scrollToMessage(messageId)));
+      return;
+    }
     try {
       const result = await getMessageContext(String(chatId), messageId);
       const contextMessages = mapHistoryMessages(Array.isArray(result.messages) ? result.messages : []);
@@ -2099,7 +2130,8 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
                     delayLongPress={350}
                     onLongPress={() => !isRevoked && setActionMessage(msg)}
                     onPress={() => {
-                      if (url) Linking.openURL(url).catch(err => console.warn("Không mở được file:", err));
+                      if (url) void openAttachment(String(msg.fileMeta?.localUri || msg.fileMeta?.fileUrl || url), msg.fileMeta?.fileName, msg.fileMeta?.fileType, auth?.token ? {Authorization: `Bearer ${auth.token}`} : undefined)
+                        .catch(err => Alert.alert('Không mở được file', err?.message || 'Vui lòng thử lại.'));
                     }}
                     style={styles.messageFileLink}
                   >

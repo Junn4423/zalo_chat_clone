@@ -420,7 +420,7 @@ export const getRoomPreferenceService = async (roomId, userId) => {
   return {roomId: String(roomId), isMuted, mutedUntil: isMuted ? preference?.mutedUntil ?? null : null, isPinned: Boolean(preference?.pinned), isHidden: Boolean(preference?.hidden)};
 };
 
-export const deleteConversationForMeService = async ({roomId, userId, io}) => {
+export const deleteConversationForMeService = async ({roomId, userId}) => {
   if (!mongoose.Types.ObjectId.isValid(roomId)) throw Object.assign(new Error('Cuộc trò chuyện không hợp lệ'), {status: 400});
   const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id participants isCompanyGroup companyGroupKey').lean();
   if (!room) throw Object.assign(new Error('Không tìm thấy cuộc trò chuyện'), {status: 404});
@@ -428,15 +428,11 @@ export const deleteConversationForMeService = async ({roomId, userId, io}) => {
   if (room.isCompanyGroup || room.companyGroupKey) {
     throw Object.assign(new Error('Nhóm công ty mặc định luôn được giữ trong danh sách.'), {status: 409});
   }
+  // Retain this endpoint for older clients, but do not persist a user-wide
+  // deletion marker or broadcast it to every signed-in device. Conversation
+  // dismissal and its retained cache are now managed independently per device.
   const deletedForMeAt = new Date();
-  await ChatPreference.findOneAndUpdate(
-    {userId, roomId},
-    {$set: {deletedForMe: true, deletedForMeAt}},
-    {new: true, upsert: true, setDefaultsOnInsert: true},
-  );
-  const payload = {roomId: String(roomId), userId: String(userId), deletedForMeAt};
-  io?.to(String(userId)).emit('chatConversationDeleted', payload);
-  return {success: true, roomId: String(roomId), deletedForMeAt};
+  return {success: true, roomId: String(roomId), deletedForMeAt, deviceLocalOnly: true};
 };
 
 export const setRoomHiddenService = async ({roomId, userId, hidden, io}) => {
@@ -521,15 +517,15 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
         console.warn('Room Service: could not refresh the default company group', {error: error.message});
       }
     }
-    const [hiddenRoomIds, deletedForMeRoomIds] = await Promise.all([
-      ChatPreference.find({userId, hidden: true}).distinct('roomId'),
-      ChatPreference.find({userId, deletedForMe: true}).distinct('roomId'),
-    ]);
+    // A conversation dismissal belongs to one client device. The server has
+    // no device-scoped preference key, so account-wide deletedForMe flags from
+    // older clients must not hide the room from every device or block recovery.
+    const hiddenRoomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
     let rooms = await Room.aggregate([
       {
         $match: {
           participants: userId,
-          ...(hiddenOnly ? {_id: {$in: hiddenRoomIds}} : {_id: {$nin: [...hiddenRoomIds, ...deletedForMeRoomIds]}}),
+          ...(hiddenOnly ? {_id: {$in: hiddenRoomIds}} : {_id: {$nin: hiddenRoomIds}}),
         }
       },
       // Lọc bỏ các phòng có deletedAt chứa giá trị
@@ -671,15 +667,12 @@ export const getMyGroupsService = async (userId) => {
     } catch (error) {
       console.warn('Room Service: could not refresh the default company group', {error: error.message});
     }
-    const [hiddenRoomIds, deletedForMeRoomIds] = await Promise.all([
-      ChatPreference.find({userId, hidden: true}).distinct('roomId'),
-      ChatPreference.find({userId, deletedForMe: true}).distinct('roomId'),
-    ]);
+    const hiddenRoomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
 
     const rooms = await Room.find({
       participants: userId,
       type: "group",
-      _id: {$nin: [...hiddenRoomIds, ...deletedForMeRoomIds]},
+      _id: {$nin: hiddenRoomIds},
       deletedAt: null,
     });
 

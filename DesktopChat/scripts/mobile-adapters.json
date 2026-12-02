@@ -20,14 +20,14 @@
     "desktopSha256": "60a8867511f8bf1bd65774e381718d043ff535fe92cbd1d7801b36503fad835b"
   },
   "screens/ChatScreens/ChatDetailScreen.tsx": {
-    "reason": "Resolves local IndexedDB files including mobilechat-file media URIs, and adds browser voice, location, and attachment handling.",
-    "mobileSha256": "c345a306b6331a7d29a935b19b5e3475ea1fab038a30ed82b0235313ca368456",
-    "desktopSha256": "14d477257370640351da55ff1906980bb0b4a9f4e27dfc7e4deb5c28e9368745"
+    "reason": "Retains local history when another device dismisses a conversation; Desktop also resolves IndexedDB attachments and adds browser voice, location, and attachment handling.",
+    "mobileSha256": "dbc263feb4548d444f7f9848781eb57b08f69bc684960f7f5a5cb7ee84bec928",
+    "desktopSha256": "29a48acb29499643e63e282f1dbf74a333cb12dcec46bf08d9ff13f5fd800cb5"
   },
   "screens/ChatScreens/ChatListScreen.tsx": {
-    "reason": "Adds desktop context-menu actions, notification behavior, and route metadata.",
-    "mobileSha256": "c484653e3ae8eb3d197f57326c27322ebb4299ca5c34242ef7a8c33b349df070",
-    "desktopSha256": "9ce77f08249a5f5beb0d5a412d112711512300a5908f94aa81041a0a35c853f5"
+    "reason": "Implements per-device conversation dismissal without deleting cached history; Desktop also adds context-menu actions, notifications, and route metadata.",
+    "mobileSha256": "a8dfddcc2009ec5bf618617151f9dccedc1eb2c237975adac5280799d1aa13c4",
+    "desktopSha256": "b5b07262bfdeb5e516edfc508a82681e61a4aab49d188ee7c9c1de394937cda2"
   },
   "screens/ChatScreens/SearchMessagesScreen.tsx": {
     "reason": "Opens local desktop attachments with the stored local path and auth header.",

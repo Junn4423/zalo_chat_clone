@@ -8,7 +8,7 @@ import SearchHeader from "../../components/SearchHeader";
 import QrScannerModal from "../../components/QrScannerModal";
 import { layTatCaNhanVien } from "../../services/UserAPI/api";
 import { User } from "../../types/User";
-import { LayTaoPhongChat, getLastMessageOfRoom, LayTatCaPhongChat, setRoomPin, setRoomMute, getHiddenRoomIds, joinGroupByInvite, deleteConversationForMe } from "../../services/ChatAPI/api";
+import { LayTaoPhongChat, getLastMessageOfRoom, LayTatCaPhongChat, setRoomPin, setRoomMute, getHiddenRoomIds, joinGroupByInvite } from "../../services/ChatAPI/api";
 import { useAuthStore } from "../../auth/store/login.store";
 import { useUnreadStore } from "../../store/unreadStore";
 import { 
@@ -29,7 +29,7 @@ import {
   joinChatRooms,
 } from "../../utils/socket";
 import constants from "../../contents/Api_URL";
-import {ConversationSnapshot, addLocalUnreadMessage, countLocalUnreadMessages, loadConversationSnapshot, markLocalMessageRead, markLocalRoomRead, saveConversationSnapshot, clearRoomFromOfflineCache} from "../../services/ChatAPI/offlineCache";
+import {ConversationSnapshot, addLocalUnreadMessage, countLocalUnreadMessages, dismissConversationOnThisDevice, loadConversationSnapshot, markLocalMessageRead, markLocalRoomRead, restoreConversationOnThisDevice, saveConversationSnapshot} from "../../services/ChatAPI/offlineCache";
 import {getVisibleCachedRoomIds} from "../../utils/chatRoomSync";
 import {getNotificationPreferences, subscribeNotificationPreferences} from "../../services/notificationPreferences";
 import {parseInviteLink} from "../../utils/friendInvite";
@@ -87,6 +87,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const [pendingOnlineEvents, setPendingOnlineEvents] = useState<string[]>([]);
   const [snapshotOwner, setSnapshotOwner] = useState<string | null>(null);
   const [hiddenRoomIds, setHiddenRoomIds] = useState<string[]>([]);
+  const [locallyDeletedRoomIds, setLocallyDeletedRoomIds] = useState<string[]>([]);
   const [qrScannerVisible, setQrScannerVisible] = useState(false);
   const auth = useAuthStore(state => state.auth);
   const { unreadCounts, setUnreadCount, incrementUnreadCount, resetUnreadCount } = useUnreadStore();
@@ -119,6 +120,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const bubbleRoomMetaRef = useRef<Record<string, {title: string; type: string}>>({});
   const pendingBubbleRoomRef = useRef<{roomId: string; title: string; preview: string; chatType: string} | null>(null);
   const hiddenRoomIdsRef = useRef<Set<string>>(new Set());
+  const locallyDeletedRoomIdsRef = useRef<Set<string>>(new Set());
   const mutedRoomIdsRef = useRef<Set<string>>(new Set());
   const muteExpiryRef = useRef<Record<string, string | null>>({});
   const handlersSetupRef = useRef<boolean>(false);
@@ -185,7 +187,9 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       setGroupChats([]);
       setRoomIds({});
       setHiddenRoomIds([]);
+      setLocallyDeletedRoomIds([]);
       hiddenRoomIdsRef.current.clear();
+      locallyDeletedRoomIdsRef.current.clear();
       return;
     }
 
@@ -195,6 +199,8 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     const cachedGroups = snapshot?.groupChats || [];
     const cachedRoomIds = snapshot?.roomIds || {};
     const cachedHiddenRoomIds = (snapshot?.hiddenRoomIds || []).map(String);
+    const cachedCompanyRoomIds = new Set(cachedGroups.filter((room: any) => room?.isCompanyGroup).map((room: any) => String(room._id || '')));
+    const cachedLocallyDeletedRoomIds = (snapshot?.locallyDeletedRoomIds || []).map(String).filter((id: string) => id && !cachedCompanyRoomIds.has(id));
     const cachedHiddenSet = new Set(cachedHiddenRoomIds);
     const visibleCachedRoomIds = Object.fromEntries(Object.entries(cachedRoomIds).filter(([, roomId]) => !cachedHiddenSet.has(String(roomId))));
     const cachedLastMessages = snapshot?.lastMessages || {};
@@ -204,7 +210,9 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     setGroupChats(cachedGroups.filter((room: any) => !cachedHiddenSet.has(String(room._id))));
     setRoomIds(visibleCachedRoomIds);
     setHiddenRoomIds(cachedHiddenRoomIds);
+    setLocallyDeletedRoomIds(cachedLocallyDeletedRoomIds);
     hiddenRoomIdsRef.current = cachedHiddenSet;
+    locallyDeletedRoomIdsRef.current = new Set(cachedLocallyDeletedRoomIds);
     currentUsersRef.current = cachedUsers;
     currentRoomIdsRef.current = visibleCachedRoomIds;
     currentGroupIdsRef.current = new Set(cachedGroups.filter((room: any) => !cachedHiddenSet.has(String(room._id))).map((room: any) => String(room._id)));
@@ -212,7 +220,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       ...Object.fromEntries(cachedGroups.map((room: any) => [String(room._id), {title: room.name || 'Nhóm chat', type: 'group'}])),
       ...Object.fromEntries(cachedConversations.map((room: any) => [String(room.roomId || room._id), {title: room.tenNhanVien || room.userId || 'Cuộc trò chuyện', type: 'individual'}])),
     };
-    visibleRoomIdsRef.current = getVisibleCachedRoomIds(cachedRoomIds, cachedGroups, cachedHiddenRoomIds);
+    visibleRoomIdsRef.current = getVisibleCachedRoomIds(cachedRoomIds, cachedGroups, [...cachedHiddenRoomIds, ...cachedLocallyDeletedRoomIds]);
     mutedRoomIdsRef.current = new Set([...cachedGroups, ...cachedConversations].filter((room: any) => room.isMuted).map((room: any) => String(room._id || room.roomId)));
     muteExpiryRef.current = Object.fromEntries([...cachedGroups, ...cachedConversations].filter((room: any) => room.isMuted).map((room: any) => [String(room._id || room.roomId), room.mutedUntil || null]));
     const cachedUnreadCounts = Object.fromEntries(Object.entries(snapshot?.unreadCounts || {}).filter(([roomId]) => !cachedHiddenSet.has(String(roomId))));
@@ -223,9 +231,9 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   useEffect(() => {
     const username = auth?.user?.username;
     if (!username || snapshotOwner !== username) return;
-    const snapshot: ConversationSnapshot = {users, conversationUsers, lastMessages, groupChats, roomIds, unreadCounts, hiddenRoomIds};
+    const snapshot: ConversationSnapshot = {users, conversationUsers, lastMessages, groupChats, roomIds, unreadCounts, hiddenRoomIds, locallyDeletedRoomIds};
     saveConversationSnapshot(username, snapshot);
-  }, [auth?.user?.username, snapshotOwner, users, conversationUsers, lastMessages, groupChats, roomIds, unreadCounts, hiddenRoomIds]);
+  }, [auth?.user?.username, snapshotOwner, users, conversationUsers, lastMessages, groupChats, roomIds, unreadCounts, hiddenRoomIds, locallyDeletedRoomIds]);
   
   // Xử lý các pending online events khi users đã được load
   useEffect(() => {
@@ -339,7 +347,15 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     if (rooms === null) return;
     hiddenRoomIdsRef.current = new Set(latestHiddenRoomIds.map(String));
     setHiddenRoomIds(Array.from(hiddenRoomIdsRef.current));
-    visibleRoomIdsRef.current = rooms.filter(room => room?._id && !hiddenRoomIdsRef.current.has(String(room._id))).map(room => String(room._id));
+    const companyRoomIds = new Set(rooms.filter(room => room?.isCompanyGroup).map(room => String(room._id || '')));
+    const nextLocalDeletions = new Set([...locallyDeletedRoomIdsRef.current].filter(id => !companyRoomIds.has(id)));
+    if (nextLocalDeletions.size !== locallyDeletedRoomIdsRef.current.size) {
+      locallyDeletedRoomIdsRef.current = nextLocalDeletions;
+      setLocallyDeletedRoomIds(Array.from(nextLocalDeletions));
+    }
+    visibleRoomIdsRef.current = rooms.filter(room => room?._id
+      && !hiddenRoomIdsRef.current.has(String(room._id))
+      && !nextLocalDeletions.has(String(room._id))).map(room => String(room._id));
     roomListLoadedRef.current = true;
     if (socket?.connected) await joinChatRooms(visibleRoomIdsRef.current);
     if (socketRevisionAtStart !== socketListRevisionRef.current) {
@@ -420,9 +436,12 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       ...Object.fromEntries(chats.map(room => [String(room.roomId), {title: room.tenNhanVien || room.userId, type: 'individual'}])),
     };
     for (const room of rooms) {
+      if (locallyDeletedRoomIdsRef.current.has(String(room._id || ''))) continue;
       if (room._id) setUnreadCount(String(room._id), (Number(room.unreadCount) || 0) + countLocalUnreadMessages(String(auth?.user?.username || ''), String(room._id)));
     }
-    if (socket) rooms.forEach(room => room._id && requestUnreadCount(String(room._id)));
+    if (socket) rooms.forEach(room => room._id
+      && !locallyDeletedRoomIdsRef.current.has(String(room._id))
+      && requestUnreadCount(String(room._id)));
     console.log("Loaded conversations:", {direct: chats.length, groups: groupsWithMsg.length});
   };
 
@@ -699,6 +718,14 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       if (messageRoomId && hiddenRoomIdsRef.current.has(messageRoomId)) return;
       const accountId = String(auth?.user?.username || '');
       const messageId = String(msg?._id || '');
+      if (messageRoomId && !msg.deviceSyncImport && locallyDeletedRoomIdsRef.current.has(messageRoomId)) {
+        const next = new Set(locallyDeletedRoomIdsRef.current);
+        next.delete(messageRoomId);
+        locallyDeletedRoomIdsRef.current = next;
+        setLocallyDeletedRoomIds(Array.from(next));
+        if (accountId) restoreConversationOnThisDevice(accountId, messageRoomId);
+        void fetchDataRef.current?.();
+      }
       const senderId = String(msg?.from || msg?.userId || '');
       const activeRoute = navigation.getCurrentRoute?.();
       const isOpenConversation = activeRoute?.name === 'ChatDetail' && String(activeRoute.params?.chatId || '') === messageRoomId;
@@ -1042,37 +1069,11 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
     socket?.on('groupMembersUpdated', membersUpdatedHandler);
     socket?.on('groupRemoved', groupRemovedHandler);
     socket?.on('roomDeleted', roomDeletedHandler);
-    const removeConversationFromThisAccount = (roomId: string) => {
-      currentGroupIdsRef.current.delete(roomId);
-      setGroupChats(previous => previous.filter(group => String(group._id) !== roomId));
-      const directUser = currentUsersRef.current.find(user => String(currentRoomIdsRef.current[user.userId] || '') === roomId);
-      if (directUser) {
-        delete currentRoomIdsRef.current[directUser.userId];
-        setLastMessages(previous => {
-          if (!(directUser.userId in previous)) return previous;
-          const next = {...previous};
-          delete next[directUser.userId];
-          return next;
-        });
-      }
-      setConversationUsers(previous => previous.filter(user => String(user.roomId || user._id) !== roomId));
-      setRoomIds(previous => Object.fromEntries(Object.entries(previous).filter(([, id]) => String(id) !== roomId)));
-      setUnreadCount(roomId, 0);
-      const username = String(auth?.user?.username || '');
-      if (username) clearRoomFromOfflineCache(username, roomId);
-    };
-    const conversationDeletedHandler = (payload: any) => {
-      const roomId = String(payload?.roomId || '');
-      if (!roomId) return;
-      noteSocketListMutation();
-      removeConversationFromThisAccount(roomId);
-    };
     const conversationRestoredHandler = (payload: any) => {
       if (!payload?.roomId) return;
       noteSocketListMutation();
       void fetchDataRef.current?.();
     };
-    socket?.on('chatConversationDeleted', conversationDeletedHandler);
     socket?.on('chatConversationRestored', conversationRestoredHandler);
     const groupRenamedHandler = (data: any) => {
       const roomId = String(data?.roomId || '');
@@ -1206,6 +1207,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const friends: User[] = users || [];
   const conversations: Array<User & {roomId: string; _id: string}> = conversationUsers || [];
   const groups: any[] = groupChats || [];
+  const locallyDeletedRoomSet = new Set(locallyDeletedRoomIds.map(String));
 
   // Sắp xếp friends theo thời gian tin nhắn mới nhất
   const sortedFriends = [...friends].sort((a, b) => {
@@ -1215,13 +1217,13 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   });
 
   // Sắp xếp groups theo thời gian tin nhắn mới nhất
-  const sortedConversations = [...conversations].sort((a, b) => {
+  const sortedConversations = conversations.filter(item => !locallyDeletedRoomSet.has(String(item.roomId || item._id))).sort((a, b) => {
     const timeA = lastMessages[a.userId]?.timestamp ? new Date(lastMessages[a.userId].timestamp).getTime() : 0;
     const timeB = lastMessages[b.userId]?.timestamp ? new Date(lastMessages[b.userId].timestamp).getTime() : 0;
     return timeB - timeA;
   });
 
-  const sortedGroups = [...groups].sort((a, b) => {
+  const sortedGroups = groups.filter(item => !locallyDeletedRoomSet.has(String(item._id || item.roomId))).sort((a, b) => {
     if (!!a.isPinned !== !!b.isPinned) return a.isPinned ? -1 : 1;
     const timeA = a.lastMessage?.timestamp ? new Date(a.lastMessage.timestamp).getTime() : 0;
     const timeB = b.lastMessage?.timestamp ? new Date(b.lastMessage.timestamp).getTime() : 0;
@@ -1387,31 +1389,19 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       'Xóa cuộc trò chuyện?',
       item.isCompanyGroup
         ? 'Nhóm công ty mặc định do hệ thống tạo và luôn được giữ trong danh sách.'
-        : 'Cuộc trò chuyện sẽ bị ẩn khỏi danh sách trên tất cả thiết bị đăng nhập cùng tài khoản này. Người khác vẫn giữ lịch sử của họ.',
+        : 'Cuộc trò chuyện chỉ bị ẩn trên thiết bị này. Thiết bị khác vẫn giữ lịch sử và có thể đồng bộ lại; dữ liệu tin nhắn trên máy này được giữ nguyên.',
       [
         {text: 'Hủy', style: 'cancel'},
         {text: 'Xóa', style: 'destructive', onPress: async () => {
-          try {
-            await deleteConversationForMe(roomId);
-            const directUser = currentUsersRef.current.find(user => String(currentRoomIdsRef.current[user.userId] || '') === roomId);
-            if (directUser) {
-              delete currentRoomIdsRef.current[directUser.userId];
-              setLastMessages(previous => {
-                const next = {...previous};
-                delete next[directUser.userId];
-                return next;
-              });
-            }
-            currentGroupIdsRef.current.delete(roomId);
-            setConversationUsers(previous => previous.filter(user => String(user.roomId || user._id) !== roomId));
-            setGroupChats(previous => previous.filter(group => String(group._id) !== roomId));
-            setRoomIds(previous => Object.fromEntries(Object.entries(previous).filter(([, id]) => String(id) !== roomId)));
-            setUnreadCount(roomId, 0);
-            const username = String(auth?.user?.username || '');
-            if (username) clearRoomFromOfflineCache(username, roomId);
-          } catch (error: any) {
-            Alert.alert('Không xóa được cuộc trò chuyện', error?.response?.data?.error || error?.message || 'Vui lòng thử lại.');
-          }
+          const next = new Set(locallyDeletedRoomIdsRef.current);
+          next.add(roomId);
+          locallyDeletedRoomIdsRef.current = next;
+          setLocallyDeletedRoomIds(Array.from(next));
+          const username = String(auth?.user?.username || '');
+          if (username) dismissConversationOnThisDevice(username, roomId);
+          visibleRoomIdsRef.current = visibleRoomIdsRef.current.filter(id => id !== roomId);
+          invalidateUnreadCount(roomId);
+          setUnreadCount(roomId, 0);
         }},
       ],
     );

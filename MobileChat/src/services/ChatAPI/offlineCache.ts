@@ -10,6 +10,8 @@ export type ConversationSnapshot = {
   roomIds: Record<string, string>;
   unreadCounts?: Record<string, number>;
   hiddenRoomIds?: string[];
+  /** Conversations dismissed from this device's list. Never replicated to peers. */
+  locallyDeletedRoomIds?: string[];
 };
 
 const userKey = (username: string) => encodeURIComponent(username);
@@ -35,6 +37,23 @@ export function saveConversationSnapshot(username: string, snapshot: Conversatio
   } catch (error) {
     console.warn('Unable to save offline chat list', error);
   }
+}
+
+export function dismissConversationOnThisDevice(username: string, roomId: string) {
+  if (!username || !roomId) return;
+  const snapshot = loadConversationSnapshot(username) || {
+    users: [], conversationUsers: [], lastMessages: {}, groupChats: [], roomIds: {}, unreadCounts: {}, hiddenRoomIds: [],
+  };
+  snapshot.locallyDeletedRoomIds = [...new Set([...(snapshot.locallyDeletedRoomIds || []), String(roomId)])];
+  saveConversationSnapshot(username, snapshot);
+}
+
+export function restoreConversationOnThisDevice(username: string, roomId: string) {
+  if (!username || !roomId) return;
+  const snapshot = loadConversationSnapshot(username);
+  if (!snapshot) return;
+  snapshot.locallyDeletedRoomIds = (snapshot.locallyDeletedRoomIds || []).filter(id => String(id) !== String(roomId));
+  saveConversationSnapshot(username, snapshot);
 }
 
 export function loadRoomMessages(username: string, roomId: string): any[] {

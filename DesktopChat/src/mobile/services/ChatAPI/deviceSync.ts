@@ -259,6 +259,9 @@ function mergeSnapshot(accountId: string, incoming: any) {
     unreadCounts: Object.fromEntries(Object.entries({...(current.unreadCounts || {}), ...(incoming.unreadCounts || {})})
       .map(([roomId, count]) => [roomId, Math.max(Number((current.unreadCounts || {})[roomId] || 0), Number((incoming.unreadCounts || {})[roomId] || 0))])),
     hiddenRoomIds: [...new Set([...(current.hiddenRoomIds || []), ...(incoming.hiddenRoomIds || [])].map(String))],
+    // A dismissed conversation is a per-device UI preference. Never replace
+    // or merge it from the peer's snapshot during account device sync.
+    locallyDeletedRoomIds: [...new Set((current.locallyDeletedRoomIds || []).map(String))],
   });
 }
 
@@ -308,7 +311,11 @@ async function runSyncSession(socket: Socket, sessionId: string, accountId: stri
   updateState({activeSessionId: sessionId, visible: true, progress: 0, error: '', status: 'Đang gộp danh sách hội thoại...'});
   try {
     const snapshot = loadConversationSnapshot(accountId);
-    if (snapshot) await sendPayload(socket, 'deviceSync:snapshot', {sessionId, snapshot: stripLocalUrisDeep(snapshot)});
+    if (snapshot) {
+      const sharedSnapshot = {...snapshot};
+      delete sharedSnapshot.locallyDeletedRoomIds;
+      await sendPayload(socket, 'deviceSync:snapshot', {sessionId, snapshot: stripLocalUrisDeep(sharedSnapshot)});
+    }
 
     const rooms = knownRoomIds(accountId);
     for (let index = 0; index < rooms.length; index += 1) {

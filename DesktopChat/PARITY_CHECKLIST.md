@@ -23,6 +23,14 @@ DesktopChat is a Tauri + React Native Web shell around a desktop-specific layout
 
 ## Verified on this workstation
 
+- 2026-12-02 sync/delete regression fix: conversation dismissal now stays on the current device, retains local message/media cache, and is excluded from peer snapshots. The server no longer applies legacy account-wide `deletedForMe` flags to room lists. The two-device integration test verifies both replicas keep their own dismissed-room marker and retain both message histories after sync.
+- 2026-12-02 search privacy fix: message-context lookup now excludes recalled messages from the target and surrounding page.
+- Built and installed MobileChat `1.9.73` (`versionCode 83`) on the connected Android tablet; it is foregrounded with no recent fatal exception. Built and installed the Windows Desktop installer `SOF CHAT_1.1.12_x64-setup.exe` (2.96 MiB).
+- Full MobileChat Jest suite: 16 suites / 34 tests passed. Mobile TypeScript, Desktop TypeScript, Desktop production build, Desktop parity check (74 mirrored files), backend syntax check, and the backend device-sync relay test passed.
+- Desktop white-screen triage: the source-tree release process remained open after installation. Closing that stale process and launching the installed release restored the chat UI; the company group then loaded successfully.
+- Runtime sync check: the existing SYNC-QA company conversation showed its image, file, voice sample, and video on both Windows Desktop and the Android tablet. A one-time location message sent from Desktop appeared in the tablet's company-group history. Coordinates were not recorded in this checklist.
+- Windows voice-input check: attempting a fresh recording reports that Windows has no microphone device. The existing voice sample is visible on both devices; recording and playback with a real Windows microphone remain unverified.
+
 - Fixed private-chat pinning for device-first online messages: the server now stores only the pinned message ID, and each client hydrates the preview from local message history. Deployed the backend controller to `.82`; on the tablet, pinned a live DM that had no server `Message` row, confirmed the board showed it and selecting it returned to the conversation. Removed the temporary test pin afterward.
 - Fixed DesktopChat avatar loading: avatar URLs are hosted at `https://sof.com.vn/loadimage/...`, so the WebView `img-src` CSP now allows `https://sof.com.vn`. Rebuilt DesktopChat `1.1.6` and restarted the running desktop process; visual confirmation is pending.
 - Built and installed MobileChat `1.9.67` (`versionCode 77`) on both ADB-online Android devices. Built the Windows installer `SOF CHAT_1.1.6_x64-setup.exe` (2.96 MiB).
@@ -89,10 +97,11 @@ DesktopChat is a Tauri + React Native Web shell around a desktop-specific layout
 - [x] Unit-test additive merge behavior for per-device messages, duplicate IDs, edits, and local media URI preservation.
 - [x] Unit-test media chunk assembly, local indexing/readback, and out-of-order chunk rejection.
 - [x] Open Desktop conversation options by right-click and open the notification/bubble submenu in the packaged Windows app; cancel without changing settings.
-- [ ] Record, send, and play a voice message from DesktopChat; verify it in MobileChat. Current workstation has no Windows audio-input endpoint, so only the missing-microphone handling could be verified.
+- [ ] Record and play a fresh voice message from DesktopChat with a Windows microphone, then verify it in MobileChat. Current workstation has no audio-input endpoint; an existing voice sample is visible on both devices.
 - [x] Select and send a local attachment to MobileChat, reload Desktop WebView, reopen the conversation, and open the same attachment; verify the original bytes.
 - [x] Fully exit and relaunch the Desktop process, then reopen the same local attachment and verify its original bytes.
-- [ ] Send one-time and live location from DesktopChat; verify live updates and stop state in MobileChat.
+- [x] Send a one-time location from DesktopChat and verify its card in the Android company-group history.
+- [ ] Send live location from DesktopChat; verify updates and stop state in MobileChat.
 - [x] Enable a chat bubble, receive a private test message while DesktopChat is minimized, verify the live preview, open the matching room from the floating window, and confirm it dismisses.
 - [x] Receive a private DM while DesktopChat is on another conversation, verify the room unread count, and confirm the native window/taskbar title reflects the total unread count.
 - [x] Receive a private DM while DesktopChat is minimized, then confirm Windows shows `(1) SOF CHAT` in the native title/taskbar.

@@ -16,7 +16,7 @@ import Video from 'react-native-video';
 import Sound from 'react-native-sound';
 import ImageViewing from 'react-native-image-viewing';
 import MessageReadStatus from '../../components/MessageReadStatus';
-import {loadRoomMessages, markLocalMessageRead, markLocalRoomRead, saveRoomMessages, clearRoomFromOfflineCache, removeCachedRoomMessage} from '../../services/ChatAPI/offlineCache';
+import {loadRoomMessages, markLocalMessageRead, markLocalRoomRead, saveRoomMessages, removeCachedRoomMessage} from '../../services/ChatAPI/offlineCache';
 import {getOutboxMessages, subscribeOutbox} from '../../services/ChatAPI/outbox';
 import type {OutboxMessage} from '../../services/ChatAPI/outbox';
 import {uploadInChunks} from '../../utils/uploadInChunks';
@@ -1040,13 +1040,6 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         if (roomId !== String(chatId)) return;
         Alert.alert('Cuộc trò chuyện đã bị xóa', 'Phòng chat này không còn khả dụng.', [{text: 'Đóng', onPress: () => navigation.goBack()}]);
       };
-      const conversationDeletedHandler = (payload: any) => {
-        if (String(payload?.roomId || '') !== String(chatId)) return;
-        const accountId = String(auth?.user?.username || '');
-        if (accountId) clearRoomFromOfflineCache(accountId, String(chatId));
-        setMessages([]);
-        navigation.goBack();
-      };
       const hiddenAccessEnded = (payload: any) => {
         if (String(payload?.roomId || '') !== String(chatId)) return;
         clearHiddenChatAccessToken();
@@ -1091,7 +1084,6 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       currentSocket?.on('messageReactionUpdated', reactionHandler);
       currentSocket?.on('groupRemoved', groupRemovedHandler);
       currentSocket?.on('roomDeleted', roomDeletedHandler);
-      currentSocket?.on('chatConversationDeleted', conversationDeletedHandler);
       currentSocket?.on('hiddenChatAccessExpired', hiddenAccessEnded);
       currentSocket?.on('hiddenChatAccessRevoked', hiddenAccessEnded);
       currentSocket?.on('groupRenamed', groupRenamedHandler);
@@ -1117,7 +1109,6 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         currentSocket?.off('messageReactionUpdated', reactionHandler);
         currentSocket?.off('groupRemoved', groupRemovedHandler);
         currentSocket?.off('roomDeleted', roomDeletedHandler);
-        currentSocket?.off('chatConversationDeleted', conversationDeletedHandler);
         currentSocket?.off('hiddenChatAccessExpired', hiddenAccessEnded);
         currentSocket?.off('hiddenChatAccessRevoked', hiddenAccessEnded);
         if (route.params?.hiddenChatAccessToken) currentSocket?.emit('leaveRoom', {roomId: chatId});

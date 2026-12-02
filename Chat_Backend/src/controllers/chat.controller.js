@@ -121,11 +121,11 @@ export const getMessageContext = async (req, res) => {
     if (!await requireRoom(req, res)) return;
     const { roomId, messageId } = req.query;
     if (typeof messageId !== 'string' || !mongoose.Types.ObjectId.isValid(messageId)) return res.status(400).json({ error: 'Tin nhắn không hợp lệ' });
-    const target = await Message.findOne({ _id: messageId, roomId, deletedFor: { $ne: req.userId } }).select('+poll.ballots').lean();
+    const target = await Message.findOne({ _id: messageId, roomId, deletedAt: null, deletedFor: { $ne: req.userId } }).select('+poll.ballots').lean();
     if (!target) return res.status(404).json({ error: 'Không tìm thấy tin nhắn' });
     const [older, newer] = await Promise.all([
-      Message.find({roomId, deletedFor: { $ne: req.userId }, $or: [{timestamp: {$lt: target.timestamp}}, {timestamp: target.timestamp, _id: {$lt: target._id}}]}).select('+poll.ballots').sort({timestamp: -1, _id: -1}).limit(10).lean(),
-      Message.find({roomId, deletedFor: { $ne: req.userId }, $or: [{timestamp: {$gt: target.timestamp}}, {timestamp: target.timestamp, _id: {$gt: target._id}}]}).select('+poll.ballots').sort({timestamp: 1, _id: 1}).limit(10).lean(),
+      Message.find({roomId, deletedAt: null, deletedFor: { $ne: req.userId }, $or: [{timestamp: {$lt: target.timestamp}}, {timestamp: target.timestamp, _id: {$lt: target._id}}]}).select('+poll.ballots').sort({timestamp: -1, _id: -1}).limit(10).lean(),
+      Message.find({roomId, deletedAt: null, deletedFor: { $ne: req.userId }, $or: [{timestamp: {$gt: target.timestamp}}, {timestamp: target.timestamp, _id: {$gt: target._id}}]}).select('+poll.ballots').sort({timestamp: 1, _id: 1}).limit(10).lean(),
     ]);
     res.json({messages: [...older.reverse(), target, ...newer].map(message => serializePollMessage(message, req.userId))});
   } catch (error) {

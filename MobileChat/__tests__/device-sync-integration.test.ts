@@ -164,6 +164,8 @@ describe('two-device additive sync integration', () => {
       createdAt: '2026-12-01T11:00:00.000Z',
       fileMeta: {fileUrl: '/mobile/report.txt', fileName: 'report.txt', fileType: 'text/plain', localUri: 'file:///mobile/report.txt'},
     }]);
+    desktop.offline.dismissConversationOnThisDevice(accountId, 'desktop-dismissed-room');
+    mobile.offline.dismissConversationOnThisDevice(accountId, 'mobile-dismissed-room');
 
     const desktopSocket = new RelaySocket();
     const mobileSocket = new RelaySocket();
@@ -211,6 +213,10 @@ describe('two-device additive sync integration', () => {
       expect(snapshot.roomIds).toEqual({'desktop-room': 'desktop-room', 'mobile-room': 'mobile-room'});
       expect(snapshot.hiddenRoomIds.sort()).toEqual(['desktop-hidden-room', 'mobile-hidden-room']);
     }
+    expect(desktop.offline.loadConversationSnapshot(accountId).locallyDeletedRoomIds).toEqual(['desktop-dismissed-room']);
+    expect(mobile.offline.loadConversationSnapshot(accountId).locallyDeletedRoomIds).toEqual(['mobile-dismissed-room']);
+    expect(desktop.offline.loadRoomMessages(accountId, roomId)).toHaveLength(2);
+    expect(mobile.offline.loadRoomMessages(accountId, roomId)).toHaveLength(2);
   }, 15_000);
 });
 

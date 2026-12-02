@@ -224,6 +224,70 @@ describe('two-device additive sync integration', () => {
     expect(desktop.offline.loadRoomMessages(accountId, roomId)).toHaveLength(2);
     expect(mobile.offline.loadRoomMessages(accountId, roomId)).toHaveLength(2);
   }, 15_000);
+
+  it('does not reintroduce recalled message content through peer batches or stale previews', async () => {
+    const accountId = 'sync-tombstone-account';
+    const roomId = 'tombstone-room';
+    const desktop = loadDevice(new Map<string, string>(), new Map<string, StoredFile>());
+    const mobile = loadDevice(new Map<string, string>(), new Map<string, StoredFile>());
+    const deletedAt = '2026-12-02T10:00:00.000Z';
+    const oldAttachment = {fileUrl: '/media/old-secret.jpg', fileName: 'old-secret.jpg', fileType: 'image/jpeg'};
+
+    desktop.offline.saveConversationSnapshot(accountId, {
+      users: [], conversationUsers: [],
+      lastMessages: {[roomId]: {_id: 'recalled-message', content: '', deletedAt, fileMeta: undefined}},
+      groupChats: [], roomIds: {[roomId]: roomId},
+    });
+    mobile.offline.saveConversationSnapshot(accountId, {
+      users: [], conversationUsers: [],
+      lastMessages: {[roomId]: {_id: 'recalled-message', content: 'stale preview secret', fileMeta: oldAttachment}},
+      groupChats: [], roomIds: {[roomId]: roomId},
+    });
+    desktop.offline.mergeRoomMessages(accountId, roomId, [{
+      _id: 'recalled-message', roomId, content: '', deletedAt, fileMeta: undefined, reactions: [],
+    }]);
+    mobile.offline.mergeRoomMessages(accountId, roomId, [{
+      _id: 'recalled-message', roomId, content: 'stale message secret',
+      createdAt: '2026-12-02T09:00:00.000Z', fileMeta: oldAttachment,
+    }]);
+
+    const desktopSocket = new RelaySocket();
+    const mobileSocket = new RelaySocket();
+    const network = {finished: new Set<RelaySocket>(), sockets: [desktopSocket, mobileSocket]};
+    desktopSocket.peer = mobileSocket;
+    mobileSocket.peer = desktopSocket;
+    desktopSocket.network = network;
+    mobileSocket.network = network;
+    const desktopStates: any[] = [];
+    const mobileStates: any[] = [];
+    const desktopImports: any[] = [];
+    const mobileImports: any[] = [];
+    desktop.sync.subscribeDeviceSync((state: any) => desktopStates.push(state));
+    mobile.sync.subscribeDeviceSync((state: any) => mobileStates.push(state));
+    desktop.sync.attachDeviceSyncSocket(desktopSocket, accountId, (_roomId: string, message: any) => desktopImports.push(message));
+    mobile.sync.attachDeviceSyncSocket(mobileSocket, accountId, (_roomId: string, message: any) => mobileImports.push(message));
+    const session = {sessionId: 'two-device-tombstone-test'};
+    desktopSocket.handlers.get('deviceSync:started')?.(session);
+    mobileSocket.handlers.get('deviceSync:started')?.(session);
+
+    await waitFor(() => desktopStates.at(-1)?.status === 'Đồng bộ hai chiều đã hoàn tất.'
+      && mobileStates.at(-1)?.status === 'Đồng bộ hai chiều đã hoàn tất.', 12_000);
+
+    expect(desktopImports).toHaveLength(1);
+    expect(mobileImports).toHaveLength(1);
+    for (const device of [desktop, mobile]) {
+      const saved = device.offline.loadRoomMessages(accountId, roomId)[0];
+      const preview = device.offline.loadConversationSnapshot(accountId).lastMessages[roomId];
+      expect(saved).toMatchObject({_id: 'recalled-message', content: '', deletedAt});
+      expect(saved.fileMeta).toBeUndefined();
+      expect(preview).toMatchObject({_id: 'recalled-message', content: '', deletedAt});
+      expect(preview.fileMeta).toBeUndefined();
+    }
+    for (const imported of [...desktopImports, ...mobileImports]) {
+      expect(imported).toMatchObject({_id: 'recalled-message', content: '', deletedAt});
+      expect(imported.fileMeta).toBeUndefined();
+    }
+  }, 15_000);
 });
 
 export {};

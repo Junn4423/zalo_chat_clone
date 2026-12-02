@@ -750,6 +750,8 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
           userId: senderId,
           fileMeta: msg.fileMeta,
           location: msg.location,
+          deletedAt: msg.deletedAt,
+          deletedBy: msg.deletedBy,
           timestamp: msg.createdAt || msg.timestamp || new Date().toISOString(),
         };
         localRoomPreviewsRef.current[messageRoomId] = preview;

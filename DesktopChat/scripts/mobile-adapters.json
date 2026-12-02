@@ -25,9 +25,9 @@
     "desktopSha256": "8714c535b952d1aa9efd107f2ffa6104449d85b2195784f860d6f400d5513c58"
   },
   "screens/ChatScreens/ChatListScreen.tsx": {
-    "reason": "Filters per-device hidden messages from conversation previews, persists global recall tombstones from realtime events, and retains Desktop-specific conversation dismissal and platform actions.",
-    "mobileSha256": "a14f696a06ca70779790d8eba3d1bd6bc9212c8f9d5472c138557dcd16d1d6e9",
-    "desktopSha256": "b01a4ac2c73828c9d9bf22513a4fbf7c036011e7f9fcedaf662522beb9439458"
+    "reason": "Filters per-device hidden messages from conversation previews, persists and preserves global recall tombstones across sync snapshots, and retains Desktop-specific conversation dismissal and platform actions.",
+    "mobileSha256": "1c8d70dcc89fd64c2c1c0552ad1cbb751d7bacbaabed4e38796d6b4e834e08bf",
+    "desktopSha256": "763e5b39b1aa0f53ae7d5197efad61e7a8e8610a15c278f0e0621e6a0a9402b1"
   },
   "screens/ChatScreens/SearchMessagesScreen.tsx": {
     "reason": "Filters per-device hidden messages from search results while retaining the Desktop local attachment opener.",

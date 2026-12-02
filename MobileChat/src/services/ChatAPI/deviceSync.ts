@@ -245,7 +245,19 @@ function mergeSnapshot(accountId: string, incoming: any) {
       const remoteTime = new Date(remote.updatedAt || remote.editedAt || remote.createdAt || remote.timestamp || 0).getTime() || 0;
       const winner = remoteTime >= localTime ? remote : local;
       const other = winner === local ? remote : local;
-      return [key, {...other, ...winner}];
+      const merged = {...other, ...winner};
+      const tombstone = [local, remote].filter(item => item?.deletedAt)
+        .sort((a, b) => (new Date(b.deletedAt).getTime() || 0) - (new Date(a.deletedAt).getTime() || 0))[0];
+      if (tombstone) {
+        merged.content = '';
+        merged.fileMeta = undefined;
+        merged.location = undefined;
+        merged.poll = undefined;
+        merged.reactions = [];
+        merged.deletedAt = tombstone.deletedAt;
+        merged.deletedBy = tombstone.deletedBy || merged.deletedBy;
+      }
+      return [key, merged];
     }));
   };
   saveConversationSnapshot(accountId, {
@@ -424,13 +436,15 @@ export function attachDeviceSyncSocket(
       const missingMedia = new Set<string>();
       for (const [roomId, messages] of byRoom) {
         mergeRoomMessages(accountId, roomId, messages);
-        const savedIds = new Set(loadRoomMessages(accountId, roomId).map(message => String(message?._id || message?.clientMessageId || '')));
+        const savedById = new Map(loadRoomMessages(accountId, roomId).map(message => [String(message?._id || message?.clientMessageId || ''), message]));
+        const savedIds = new Set(savedById.keys());
         if (messages.some(message => !savedIds.has(String(message._id || message.clientMessageId || '')))) {
           throw new Error('Không đủ dung lượng cục bộ để lưu tin nhắn đã đồng bộ.');
         }
         for (const message of messages) {
-          importMessage?.(roomId, message);
-          for (const attachment of attachments(message)) {
+          const canonicalMessage = savedById.get(String(message._id || message.clientMessageId || '')) || message;
+          importMessage?.(roomId, canonicalMessage);
+          for (const attachment of attachments(canonicalMessage)) {
             const url = String(attachment?.fileUrl || '');
             if (!url) continue;
             const existing = await getLocalMediaFileInfo(accountId, url);

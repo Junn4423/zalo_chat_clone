@@ -3,11 +3,62 @@ import Message from '../models/Message.js';
 import User from '../models/User.js';
 import Room from '../models/Room.js';
 import ChatPreference from '../models/ChatPreference.js';
+import DeviceFirstMessageMetadata from '../models/DeviceFirstMessageMetadata.js';
 import { getContext, runWithContext } from '../utils/context.js';
 import { assertCanContactInRoom } from './contact-policy.service.js';
 import {normalizeGroupPoll, serializeGroupPoll} from './groupPoll.service.js';
 import {registerOnlineLocalFileTransfers} from './localFileTransfer.service.js';
 import {assertRoomInOneCompany} from './companyPolicy.service.js';
+
+const DEVICE_FIRST_MESSAGE_INDEX_TTL_MS = 48 * 60 * 60 * 1000;
+const DEVICE_FIRST_MESSAGE_INDEX_MAX_ENTRIES = 50000;
+const deviceFirstMessageIndex = new Map();
+
+const pruneDeviceFirstMessageIndex = (now = Date.now()) => {
+  for (const [messageId, metadata] of deviceFirstMessageIndex) {
+    if (now - metadata.createdAt > DEVICE_FIRST_MESSAGE_INDEX_TTL_MS) deviceFirstMessageIndex.delete(messageId);
+    else break;
+  }
+  while (deviceFirstMessageIndex.size > DEVICE_FIRST_MESSAGE_INDEX_MAX_ENTRIES) {
+    const oldestId = deviceFirstMessageIndex.keys().next().value;
+    if (!oldestId) break;
+    deviceFirstMessageIndex.delete(oldestId);
+  }
+};
+
+const rememberDeviceFirstMessage = ({messageId, roomId, userId, timestamp}) => {
+  const now = Date.now();
+  pruneDeviceFirstMessageIndex(now);
+  deviceFirstMessageIndex.set(String(messageId), {
+    roomId: String(roomId),
+    userId: String(userId),
+    timestamp: timestamp ? new Date(timestamp) : new Date(now),
+    createdAt: now,
+    deletedAt: null,
+    deletedFor: new Set(),
+  });
+};
+
+const getDeviceFirstMessageMetadata = async messageId => {
+  pruneDeviceFirstMessageIndex();
+  const key = String(messageId);
+  const cached = deviceFirstMessageIndex.get(key);
+  if (cached) return cached;
+  if (!mongoose.Types.ObjectId.isValid(messageId)) return null;
+  const record = await DeviceFirstMessageMetadata.findById(messageId).lean();
+  if (!record) return null;
+  const metadata = {
+    roomId: String(record.roomId),
+    userId: String(record.userId),
+    timestamp: record.timestamp,
+    createdAt: new Date(record.createdAt).getTime(),
+    deletedAt: record.deletedAt || null,
+    deletedFor: new Set(),
+  };
+  deviceFirstMessageIndex.set(key, metadata);
+  pruneDeviceFirstMessageIndex();
+  return metadata;
+};
 
 // Lưu tin nhắn
 export const createReplyPreview = async (roomId, replyToId, fallbackPreview) => {
@@ -146,6 +197,39 @@ export const saveMessageForDelivery = async ({io, room, messageData, senderSocke
     relayExpiresAt: null,
     persist: pendingDeliveryTo.length > 0,
   });
+  rememberDeviceFirstMessage({
+    messageId: savedMessage._id,
+    roomId,
+    userId: senderId,
+    timestamp: savedMessage.timestamp,
+  });
+  try {
+    if (!pendingDeliveryTo.length && !savedMessage.deduplicated) {
+      const createdAt = new Date();
+      await DeviceFirstMessageMetadata.updateOne(
+        {_id: savedMessage._id},
+        {$setOnInsert: {
+          roomId: room._id,
+          userId: senderId,
+          timestamp: savedMessage.timestamp || createdAt,
+          createdAt,
+          expiresAt: new Date(createdAt.getTime() + DEVICE_FIRST_MESSAGE_INDEX_TTL_MS),
+        }},
+        {upsert: true},
+      );
+    }
+    await Room.updateOne({_id: room._id}, {$max: {lastActivityAt: savedMessage.timestamp || new Date()}});
+    const dismissedUsers = await ChatPreference.find({roomId, deletedForMe: true}).distinct('userId');
+    if (dismissedUsers.length) {
+      await ChatPreference.updateMany(
+        {roomId, userId: {$in: dismissedUsers}},
+        {$set: {deletedForMe: false, deletedForMeAt: null}},
+      );
+      dismissedUsers.forEach(userId => io.to(String(userId)).emit('chatConversationRestored', {roomId}));
+    }
+  } catch (metadataError) {
+    console.warn('Unable to update device-first conversation metadata', {roomId, error: metadataError?.message || metadataError});
+  }
   if (messageData.fileMeta?.fileUrl && (onlineRecipients.length || onlineSenderDevices.length)) {
     registerOnlineLocalFileTransfers({
       messageId: savedMessage._id,
@@ -262,11 +346,17 @@ export const getMessagesService = async (roomId, { limit = 25, page = 1, before,
   }
 };
 
-const getMessageAndAuthorizedRoom = async (messageId, userId) => {
+const getMessageAndAuthorizedRoom = async (messageId, userId, {roomId, allowMissing = false} = {}) => {
   if (!mongoose.Types.ObjectId.isValid(messageId)) {
     throw Object.assign(new Error('Tin nhắn không hợp lệ'), {status: 400});
   }
   const message = await Message.findById(messageId);
+  if (!message && allowMissing && mongoose.Types.ObjectId.isValid(roomId)) {
+    const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null});
+    if (!room) throw Object.assign(new Error('Bạn không có quyền truy cập tin nhắn này'), {status: 403});
+    await assertRoomInOneCompany(room, userId);
+    return {message: null, room};
+  }
   if (!message) throw Object.assign(new Error('Không tìm thấy tin nhắn'), {status: 404});
   const room = await Room.findOne({_id: message.roomId, participants: userId, deletedAt: null});
   if (!room) throw Object.assign(new Error('Bạn không có quyền truy cập tin nhắn này'), {status: 403});
@@ -289,8 +379,26 @@ export const editMessageService = async ({messageId, userId, content, io}) => {
   return result;
 };
 
-export const deleteMessageService = async ({messageId, userId, scope, io}) => {
-  const {message, room} = await getMessageAndAuthorizedRoom(messageId, userId);
+export const deleteMessageService = async ({messageId, roomId, userId, scope, io}) => {
+  const {message, room} = await getMessageAndAuthorizedRoom(messageId, userId, {roomId, allowMissing: true});
+  if (!message) {
+    if (!['me', 'everyone'].includes(scope)) throw Object.assign(new Error('Phạm vi xóa không hợp lệ'), {status: 400});
+    const metadata = await getDeviceFirstMessageMetadata(messageId);
+    if (scope === 'everyone') {
+      if (!metadata || metadata.roomId !== String(room._id)) throw Object.assign(new Error('Không tìm thấy tin nhắn'), {status: 404});
+      if (metadata.userId !== String(userId)) throw Object.assign(new Error('Chỉ người gửi mới có thể thu hồi tin nhắn'), {status: 403});
+      if (metadata.deletedAt) return {messageId: String(messageId), roomId: String(room._id), scope, deletedAt: metadata.deletedAt};
+      metadata.deletedAt = new Date();
+      await DeviceFirstMessageMetadata.updateOne({_id: messageId}, {$set: {deletedAt: metadata.deletedAt}});
+      const payload = {messageId: String(messageId), roomId: String(room._id), scope, deletedAt: metadata.deletedAt, deletedBy: userId};
+      io.to(room._id.toString()).emit('messageDeleted', payload);
+      return payload;
+    }
+    if (metadata && metadata.roomId !== String(room._id)) throw Object.assign(new Error('Tin nhắn không thuộc cuộc trò chuyện này'), {status: 400});
+    const payload = {messageId: String(messageId), roomId: String(room._id), scope, userId};
+    io.to(String(userId)).emit('messageHidden', payload);
+    return payload;
+  }
   if (!['me', 'everyone'].includes(scope)) throw Object.assign(new Error('Phạm vi xóa không hợp lệ'), {status: 400});
 
   if (scope === 'everyone') {
@@ -308,6 +416,9 @@ export const deleteMessageService = async ({messageId, userId, scope, io}) => {
         });
       }
     message.location = undefined;
+    message.fileMeta = undefined;
+    message.poll = undefined;
+    message.reactions = [];
     await message.save();
     const payload = {messageId: String(message._id), roomId: String(room._id), scope, deletedAt: message.deletedAt, deletedBy: userId};
     io.to(room._id.toString()).emit('messageDeleted', payload);
@@ -316,7 +427,7 @@ export const deleteMessageService = async ({messageId, userId, scope, io}) => {
 
   await Message.updateOne({_id: message._id}, {$addToSet: {deletedFor: userId}});
   const payload = {messageId: String(message._id), roomId: String(room._id), scope, userId};
-  io.to(room._id.toString()).emit('messageHidden', payload);
+  io.to(String(userId)).emit('messageHidden', payload);
   return payload;
 };
 

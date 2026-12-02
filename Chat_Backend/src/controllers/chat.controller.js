@@ -224,6 +224,7 @@ export const deleteMessage = async (req, res) => {
   try {
     const result = await deleteMessageService({
       messageId: req.params.messageId,
+      roomId: req.body?.roomId,
       userId: req.userId,
       scope: req.body?.scope,
       io: req.app.get('io'),

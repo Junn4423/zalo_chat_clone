@@ -420,6 +420,22 @@ export const getRoomPreferenceService = async (roomId, userId) => {
   return {roomId: String(roomId), isMuted, mutedUntil: isMuted ? preference?.mutedUntil ?? null : null, isPinned: Boolean(preference?.pinned), isHidden: Boolean(preference?.hidden)};
 };
 
+export const deleteConversationForMeService = async ({roomId, userId, io}) => {
+  if (!mongoose.Types.ObjectId.isValid(roomId)) throw Object.assign(new Error('Cuộc trò chuyện không hợp lệ'), {status: 400});
+  const room = await Room.findOne({_id: roomId, participants: userId, deletedAt: null}).select('_id').lean();
+  if (!room) throw Object.assign(new Error('Không tìm thấy cuộc trò chuyện'), {status: 404});
+  await assertRoomInOneCompany(room, userId);
+  const deletedForMeAt = new Date();
+  await ChatPreference.findOneAndUpdate(
+    {userId, roomId},
+    {$set: {deletedForMe: true, deletedForMeAt}},
+    {new: true, upsert: true, setDefaultsOnInsert: true},
+  );
+  const payload = {roomId: String(roomId), userId: String(userId), deletedForMeAt};
+  io?.to(String(userId)).emit('chatConversationDeleted', payload);
+  return {success: true, roomId: String(roomId), deletedForMeAt};
+};
+
 export const setRoomHiddenService = async ({roomId, userId, hidden, io}) => {
   if (!mongoose.Types.ObjectId.isValid(roomId) || typeof hidden !== 'boolean') throw Object.assign(new Error('Dữ liệu ẩn trò chuyện không hợp lệ'), {status: 400});
   if (!await Room.exists({_id: roomId, participants: userId, deletedAt: null})) throw Object.assign(new Error('Không tìm thấy cuộc trò chuyện'), {status: 404});
@@ -502,12 +518,15 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
         console.warn('Room Service: could not refresh the default company group', {error: error.message});
       }
     }
-    const hiddenRoomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
+    const [hiddenRoomIds, deletedForMeRoomIds] = await Promise.all([
+      ChatPreference.find({userId, hidden: true}).distinct('roomId'),
+      ChatPreference.find({userId, deletedForMe: true}).distinct('roomId'),
+    ]);
     let rooms = await Room.aggregate([
       {
         $match: {
           participants: userId,
-          ...(hiddenOnly ? {_id: {$in: hiddenRoomIds}} : {_id: {$nin: hiddenRoomIds}}),
+          ...(hiddenOnly ? {_id: {$in: hiddenRoomIds}} : {_id: {$nin: [...hiddenRoomIds, ...deletedForMeRoomIds]}}),
         }
       },
       // Lọc bỏ các phòng có deletedAt chứa giá trị
@@ -558,7 +577,7 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
             $cond: [{ $ifNull: ["$lastMessage", false] }, 1, 0]
           },
           lastMessageTime: {
-            $ifNull: ["$lastMessage.timestamp", "$createdAt"]
+            $ifNull: ["$lastMessage.timestamp", {$ifNull: ["$lastActivityAt", "$createdAt"]}]
           }
         }
       },
@@ -644,12 +663,15 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
 export const getMyGroupsService = async (userId) => {
   try {
     if (!userId) throw new Error("userId là bắt buộc");
-    const hiddenRoomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
+    const [hiddenRoomIds, deletedForMeRoomIds] = await Promise.all([
+      ChatPreference.find({userId, hidden: true}).distinct('roomId'),
+      ChatPreference.find({userId, deletedForMe: true}).distinct('roomId'),
+    ]);
 
     const rooms = await Room.find({
       participants: userId,
       type: "group",
-      _id: {$nin: hiddenRoomIds},
+      _id: {$nin: [...hiddenRoomIds, ...deletedForMeRoomIds]},
       deletedAt: null,
     });
 

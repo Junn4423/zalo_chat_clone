@@ -474,6 +474,12 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           const answer = await peer.connection.createAnswer();
           await peer.connection.setLocalDescription(answer);
           if (current.current?.id === c.id) emitSignal(c, {kind: 'answer', to: from, sdp: answer});
+          // If this peer rolled back its offer (or changed tracks while the
+          // incoming offer was being applied), carry those still-pending
+          // media changes in a follow-up offer after answering.
+          if (hasPendingPeerNegotiation(peer)) {
+            await createPeerOffer(c, from, peer, callId => current.current?.id === callId, emitSignal, false);
+          }
         } else if (data.kind === 'answer' && data.sdp) {
           const peer = peerConnections.current.get(from);
           if (!peer) return;

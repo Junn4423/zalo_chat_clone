@@ -5,9 +5,9 @@
     "desktopSha256": "ae607433195366cd92e27c10d4c52741f7df5710189eac24a7c9c13243363cd6"
   },
   "calls/CallProvider.tsx": {
-    "reason": "Preserves a pending media renegotiation across polite-peer offer rollback and adds desktop-specific audio routing and incoming-call notification bridge types.",
-    "mobileSha256": "346d7c796fed832de3382c3a9bdc60f406c923c692aeecabb7a24e376dac5f99",
-    "desktopSha256": "1a641a48893913f3f720ce3b75ccbae4f5c7dd62586eb0920e88fc55f81653ae"
+    "reason": "Preserves pending media renegotiation across polite-peer rollback and sends a follow-up offer after answering; adds desktop audio routing and incoming-call bridge types.",
+    "mobileSha256": "953e5956ad77ef129024879b9478627bd02c30e4cbe342fa6ed22ad96bb87450",
+    "desktopSha256": "e625654c634e9d6e06a5368de2306a517e23efe66e360c9970c2cc7b09ae1565"
   },
   "components/QrScannerModal.tsx": {
     "reason": "Adds image-file QR scanning when a desktop webcam is unavailable.",
@@ -21,13 +21,13 @@
   },
   "screens/ChatScreens/ChatDetailScreen.tsx": {
     "reason": "Resolves local IndexedDB files and adds browser voice, location, and attachment handling.",
-    "mobileSha256": "babf23286aeec9e0d87b16eb7540c66dd5e5105c43b5ac7f3d6b368dd6c92526",
-    "desktopSha256": "7bfe0f40d6db9ee673a994f7e7972d0895422fa1ba7fef0dda076e8dee872315"
+    "mobileSha256": "2aef1fb4307180c062a8d78de2ea33d710887f41deed291494dfa142fc1a153b",
+    "desktopSha256": "14d477257370640351da55ff1906980bb0b4a9f4e27dfc7e4deb5c28e9368745"
   },
   "screens/ChatScreens/ChatListScreen.tsx": {
     "reason": "Adds desktop context-menu actions, notification behavior, and route metadata.",
-    "mobileSha256": "7018e90f33b3bc086a64727b71feaf369baa1e452d51c02fba3111228a430a09",
-    "desktopSha256": "3a17b3d381b281aa8bc51187b568d9e2bd023a78a4fc4ddb89c097cdc448207e"
+    "mobileSha256": "c484653e3ae8eb3d197f57326c27322ebb4299ca5c34242ef7a8c33b349df070",
+    "desktopSha256": "9ce77f08249a5f5beb0d5a412d112711512300a5908f94aa81041a0a35c853f5"
   },
   "screens/ChatScreens/SearchMessagesScreen.tsx": {
     "reason": "Opens local desktop attachments with the stored local path and auth header.",

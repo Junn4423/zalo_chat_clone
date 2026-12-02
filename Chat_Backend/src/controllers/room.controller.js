@@ -1,4 +1,4 @@
-import { getOrCreateOneToOneRoomService, createGroupService, getMyRoomsService, getMyGroupsService, getAllRoomsService, deleteRoomService, getGroupMembersService, addGroupMembersService, removeGroupMemberService, renameGroupService, setGroupImageService, setGroupAdminService, transferGroupOwnershipService, leaveGroupService, getRoomPreferenceService, setRoomMuteService, setRoomPinService, setRoomHiddenService, getMyHiddenRoomIdsService, createGroupInviteService, joinGroupByInviteService } from '../../services/room.service.js';
+import { getOrCreateOneToOneRoomService, createGroupService, getMyRoomsService, getMyGroupsService, getAllRoomsService, deleteRoomService, getGroupMembersService, addGroupMembersService, removeGroupMemberService, renameGroupService, setGroupImageService, setGroupAdminService, transferGroupOwnershipService, leaveGroupService, getRoomPreferenceService, deleteConversationForMeService, setRoomMuteService, setRoomPinService, setRoomHiddenService, getMyHiddenRoomIdsService, createGroupInviteService, joinGroupByInviteService } from '../../services/room.service.js';
 import ChatPreference from '../../models/ChatPreference.js';
 
 // Tạo hoặc lấy phòng 1-1
@@ -128,6 +128,18 @@ export const setRoomPin = async (req, res) => {
 export const setRoomHidden = async (req, res) => {
     try {
         res.json(await setRoomHiddenService({roomId: req.params.roomId, userId: req.userId, hidden: req.body?.hidden, io: req.app.get('io')}));
+    } catch (error) {
+        res.status(error.status || 500).json({error: error.message});
+    }
+};
+
+export const deleteConversationForMe = async (req, res) => {
+    try {
+        res.json(await deleteConversationForMeService({
+            roomId: req.params.roomId,
+            userId: req.userId,
+            io: req.app.get('io'),
+        }));
     } catch (error) {
         res.status(error.status || 500).json({error: error.message});
     }

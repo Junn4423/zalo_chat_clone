@@ -19,7 +19,7 @@ import Video from 'react-native-video';
 import Sound from 'react-native-sound';
 import ImageViewing from 'react-native-image-viewing';
 import MessageReadStatus from '../../components/MessageReadStatus';
-import {loadRoomMessages, markLocalMessageRead, markLocalRoomRead, saveRoomMessages} from '../../services/ChatAPI/offlineCache';
+import {loadRoomMessages, markLocalMessageRead, markLocalRoomRead, saveRoomMessages, clearRoomFromOfflineCache, removeCachedRoomMessage} from '../../services/ChatAPI/offlineCache';
 import {getOutboxMessages, subscribeOutbox} from '../../services/ChatAPI/outbox';
 import type {OutboxMessage} from '../../services/ChatAPI/outbox';
 import {uploadInChunks} from '../../utils/uploadInChunks';
@@ -1021,12 +1021,14 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       const deletedHandler = (payload: any) => {
         if (String(payload?.roomId) !== String(chatId) || !payload?.messageId) return;
         setMessages(previous => previous.map(item => String(item._id) === String(payload.messageId)
-          ? {...item, content: '', deletedAt: payload.deletedAt || new Date().toISOString(), deletedBy: payload.deletedBy, reactions: []}
+          ? {...item, content: '', fileMeta: undefined, location: undefined, poll: undefined, deletedAt: payload.deletedAt || new Date().toISOString(), deletedBy: payload.deletedBy, reactions: []}
           : item));
       };
       const hiddenHandler = (payload: any) => {
         if (String(payload?.roomId) !== String(chatId) || String(payload?.userId) !== String(auth?.user?.username || '')) return;
         setMessages(previous => previous.filter(item => String(item._id) !== String(payload.messageId)));
+        const accountId = String(auth?.user?.username || '');
+        if (accountId) removeCachedRoomMessage(accountId, String(chatId), String(payload.messageId));
       };
       const reactionHandler = (payload: any) => {
         if (String(payload?.roomId) !== String(chatId) || !payload?.messageId) return;
@@ -1042,6 +1044,13 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         const roomId = String(typeof payload === 'string' ? payload : payload?.roomId || payload?._id || '');
         if (roomId !== String(chatId)) return;
         Alert.alert('Cuộc trò chuyện đã bị xóa', 'Phòng chat này không còn khả dụng.', [{text: 'Đóng', onPress: () => navigation.goBack()}]);
+      };
+      const conversationDeletedHandler = (payload: any) => {
+        if (String(payload?.roomId || '') !== String(chatId)) return;
+        const accountId = String(auth?.user?.username || '');
+        if (accountId) clearRoomFromOfflineCache(accountId, String(chatId));
+        setMessages([]);
+        navigation.goBack();
       };
       const hiddenAccessEnded = (payload: any) => {
         if (String(payload?.roomId || '') !== String(chatId)) return;
@@ -1087,6 +1096,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       currentSocket?.on('messageReactionUpdated', reactionHandler);
       currentSocket?.on('groupRemoved', groupRemovedHandler);
       currentSocket?.on('roomDeleted', roomDeletedHandler);
+      currentSocket?.on('chatConversationDeleted', conversationDeletedHandler);
       currentSocket?.on('hiddenChatAccessExpired', hiddenAccessEnded);
       currentSocket?.on('hiddenChatAccessRevoked', hiddenAccessEnded);
       currentSocket?.on('groupRenamed', groupRenamedHandler);
@@ -1112,6 +1122,7 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
         currentSocket?.off('messageReactionUpdated', reactionHandler);
         currentSocket?.off('groupRemoved', groupRemovedHandler);
         currentSocket?.off('roomDeleted', roomDeletedHandler);
+        currentSocket?.off('chatConversationDeleted', conversationDeletedHandler);
         currentSocket?.off('hiddenChatAccessExpired', hiddenAccessEnded);
         currentSocket?.off('hiddenChatAccessRevoked', hiddenAccessEnded);
         if (route.params?.hiddenChatAccessToken) currentSocket?.emit('leaveRoom', {roomId: chatId});
@@ -1668,8 +1679,12 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
       {text: 'Hủy', style: 'cancel'},
       {text: scope === 'everyone' ? 'Thu hồi' : 'Xóa', style: 'destructive', onPress: async () => {
         try {
-          const result = await deleteChatMessage(String(selected._id), scope);
-          if (scope === 'me') setMessages(previous => previous.filter(item => String(item._id) !== String(selected._id)));
+          const result = await deleteChatMessage(String(selected._id), scope, String(chatId));
+          if (scope === 'me') {
+            setMessages(previous => previous.filter(item => String(item._id) !== String(selected._id)));
+            const accountId = String(auth?.user?.username || '');
+            if (accountId) removeCachedRoomMessage(accountId, String(chatId), String(selected._id));
+          }
           else setMessages(previous => previous.map(item => String(item._id) === String(selected._id)
             ? {...item, content: '', deletedAt: result.deletedAt || new Date().toISOString(), reactions: []}
             : item));

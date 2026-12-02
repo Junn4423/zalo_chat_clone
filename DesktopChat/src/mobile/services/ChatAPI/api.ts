@@ -147,9 +147,14 @@ export const editChatMessage = async (messageId: string, content: string) => {
   return response.data?.message;
 };
 
-export const deleteChatMessage = async (messageId: string, scope: 'me' | 'everyone') => {
-  const response = await client.delete(`${messageEndpoint}/${encodeURIComponent(messageId)}`, {data: {scope}});
+export const deleteChatMessage = async (messageId: string, scope: 'me' | 'everyone', roomId: string) => {
+  const response = await client.delete(`${messageEndpoint}/${encodeURIComponent(messageId)}`, {data: {scope, roomId}});
   return response.data;
+};
+
+export const deleteConversationForMe = async (roomId: string) => {
+  const response = await client.delete(`${constants.API_BASE_URL}/room/${encodeURIComponent(roomId)}/delete-for-me`);
+  return response.data as {success: boolean; roomId: string; deletedForMeAt: string};
 };
 
 export const toggleChatMessageReaction = async (messageId: string, emoji: string) => {

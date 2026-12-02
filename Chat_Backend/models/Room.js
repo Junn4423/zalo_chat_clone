@@ -54,6 +54,11 @@ const roomSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+  // Activity timestamp only. Online message content stays on devices.
+  lastActivityAt: {
+    type: Date,
+    default: null,
+  },
   deletedAt: {
     type: Date,
     default: null,

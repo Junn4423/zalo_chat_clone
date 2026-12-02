@@ -7,6 +7,8 @@ const chatPreferenceSchema = new mongoose.Schema({
   mutedUntil: {type: Date, default: null},
   pinned: {type: Boolean, default: false},
   hidden: {type: Boolean, default: false},
+  deletedForMe: {type: Boolean, default: false},
+  deletedForMeAt: {type: Date, default: null},
 }, {timestamps: true});
 
 chatPreferenceSchema.index({userId: 1, roomId: 1}, {unique: true});

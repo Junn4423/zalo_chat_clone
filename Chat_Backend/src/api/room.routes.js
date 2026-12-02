@@ -1,6 +1,6 @@
 
 import express from 'express';
-import { getOrCreateOneToOneRoom, createGroup, getMyRooms, getMyGroups, getAllRooms, deleteRoom, getGroupMembers, addGroupMembers, removeGroupMember, renameGroup, setGroupImage, setGroupAdmin, transferGroupOwnership, leaveGroup, getRoomPreference, setRoomMute, setRoomPin, setRoomHidden, getMyHiddenRooms, getMyHiddenRoomIds, createGroupInvite, joinGroupByInvite } from '../controllers/room.controller.js';
+import { getOrCreateOneToOneRoom, createGroup, getMyRooms, getMyGroups, getAllRooms, deleteRoom, getGroupMembers, addGroupMembers, removeGroupMember, renameGroup, setGroupImage, setGroupAdmin, transferGroupOwnership, leaveGroup, getRoomPreference, deleteConversationForMe, setRoomMute, setRoomPin, setRoomHidden, getMyHiddenRooms, getMyHiddenRoomIds, createGroupInvite, joinGroupByInvite } from '../controllers/room.controller.js';
 import { protect, requireRole, requireHiddenChatAccess } from '../../middleware/auth.middleware.js';
 import {requireHiddenRoomAccess} from '../../services/hiddenChatAccess.js';
 import {requireCompanyRoomAccess} from '../../middleware/companyRoomAccess.middleware.js';
@@ -18,6 +18,7 @@ router.patch('/:roomId', requireHiddenRoomAccess, renameGroup);
 router.put('/:roomId/image', requireHiddenRoomAccess, setGroupImage);
 router.put('/:roomId/admins/:memberId', requireHiddenRoomAccess, setGroupAdmin);
 router.get('/:roomId/preference', requireHiddenRoomAccess, getRoomPreference);
+router.delete('/:roomId/delete-for-me', requireHiddenRoomAccess, deleteConversationForMe);
 router.put('/:roomId/mute', requireHiddenRoomAccess, setRoomMute);
 router.put('/:roomId/pin', requireHiddenRoomAccess, setRoomPin);
 router.put('/:roomId/hidden', requireHiddenRoomAccess, setRoomHidden);

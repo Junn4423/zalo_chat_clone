@@ -261,6 +261,53 @@ export function markLocalMessageRead(username: string, roomId: string, messageId
   }
 }
 
+export function removeCachedRoomMessage(username: string, roomId: string, messageId: string) {
+  if (!username || !roomId || !messageId) return;
+  try {
+    const messages = loadRoomMessages(username, roomId).filter(message => String(message?._id || '') !== String(messageId));
+    cache.set(roomMessagesKey(username, roomId), JSON.stringify(messages));
+  } catch (error) {
+    console.warn('Unable to remove deleted message from local cache', error);
+  }
+}
+
+export function clearRoomFromOfflineCache(username: string, roomId: string) {
+  if (!username || !roomId) return;
+  try {
+    cache.delete(roomMessagesKey(username, roomId));
+    const rawIndex = cache.getString(roomIndexKey(username));
+    const roomIds: string[] = rawIndex ? JSON.parse(rawIndex) : [];
+    cache.set(roomIndexKey(username), JSON.stringify(roomIds.filter(id => String(id) !== String(roomId))));
+
+    const unreadKey = localUnreadKey(username);
+    const unreadRaw = cache.getString(unreadKey);
+    const unread: Record<string, string[]> = unreadRaw ? JSON.parse(unreadRaw) : {};
+    delete unread[roomId];
+    cache.set(unreadKey, JSON.stringify(unread));
+
+    const readKey = localReadKey(username);
+    const readRaw = cache.getString(readKey);
+    const read: Record<string, string[]> = readRaw ? JSON.parse(readRaw) : {};
+    delete read[roomId];
+    cache.set(readKey, JSON.stringify(read));
+
+    const snapshot = loadConversationSnapshot(username);
+    if (!snapshot) return;
+    const directUserIds = new Set(snapshot.conversationUsers
+      .filter(room => String(room.roomId || room._id) === String(roomId))
+      .map(room => String(room.userId || '')));
+    snapshot.conversationUsers = snapshot.conversationUsers.filter(room => String(room.roomId || room._id) !== String(roomId));
+    snapshot.groupChats = snapshot.groupChats.filter(room => String(room._id) !== String(roomId));
+    snapshot.roomIds = Object.fromEntries(Object.entries(snapshot.roomIds).filter(([, id]) => String(id) !== String(roomId)));
+    snapshot.lastMessages = Object.fromEntries(Object.entries(snapshot.lastMessages).filter(([userId]) => !directUserIds.has(String(userId))));
+    snapshot.unreadCounts = Object.fromEntries(Object.entries(snapshot.unreadCounts || {}).filter(([id]) => String(id) !== String(roomId)));
+    snapshot.hiddenRoomIds = (snapshot.hiddenRoomIds || []).filter(id => String(id) !== String(roomId));
+    saveConversationSnapshot(username, snapshot);
+  } catch (error) {
+    console.warn('Unable to clear deleted conversation cache', error);
+  }
+}
+
 export function clearUserOfflineCache(username: string) {
   try {
     const rawIndex = cache.getString(roomIndexKey(username));

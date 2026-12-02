@@ -631,6 +631,8 @@ export function cleanupAllSocketHandlers() {
   socket.off("userAvatarUpdated");
   socket.off("groupRemoved");
   socket.off("roomDeleted");
+  socket.off("chatConversationDeleted");
+  socket.off("chatConversationRestored");
   socket.off("groupRenamed");
   socket.off("groupImageChanged");
   socket.off("chatPreferenceChanged");

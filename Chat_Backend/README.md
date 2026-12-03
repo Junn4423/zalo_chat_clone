@@ -1,5 +1,7 @@
 # Chat Backend (ERP Chat Realtime) — Hướng dẫn cài đặt
 
+Hướng dẫn deploy nhiều server và phân quyền theo CouchDB `779`: [docs/deploy-multi-server.md](docs/deploy-multi-server.md).
+
 Backend realtime chat chạy trên **Node.js + Express + Socket.IO**, lưu trữ dữ liệu bằng **MongoDB (Mongoose)** và dùng **MySQL** cho một số nghiệp vụ. Dự án có tích hợp **mediasoup** cho tính năng media.
 
 ## 1. Yêu cầu hệ thống

@@ -19,7 +19,9 @@ npm ci
 Copy-Item .env.example .env
 ```
 
-Set local database credentials and service URLs in `.env`, then start with `npm start`.
+Set local database credentials and service URLs in `.env`, then run `node src/index.js` (or `npm run dev` while developing).
+
+For Linux multi-server deployment, per-domain CouchDB `779` assignment, and the current Socket.IO scaling limits, see [Chat_Backend/docs/deploy-multi-server.md](Chat_Backend/docs/deploy-multi-server.md).
 
 ## Build and install MobileChat on ADB
 

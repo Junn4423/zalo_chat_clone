@@ -7,10 +7,10 @@ export async function assertUsersInOneCompany(userIds) {
   const ids = [...new Set((userIds || []).map(value => String(value || '').trim()).filter(Boolean))];
   if (!ids.length) throw Object.assign(new Error('Company membership is required.'), {status: 403, code: 'COMPANY_ONLY'});
 
-  const users = await User.find({lv001: {$in: ids}}).select('lv001 companyDatabase chatApiDomain').lean();
+  const users = await User.find({lv001: {$in: ids}}).select('lv001 companyDatabase lv779').lean();
   if (users.length !== ids.length) throw Object.assign(new Error('A company account could not be found.'), {status: 404});
 
-  if (users.some(user => !hasChatEntitlement(user.chatApiDomain))) {
+  if (users.some(user => !hasChatEntitlement(user.lv779))) {
     throw Object.assign(new Error(CHAT_ACCESS_DENIED_MESSAGE), {status: 403, code: 'CHAT_ACCESS_DENIED'});
   }
 

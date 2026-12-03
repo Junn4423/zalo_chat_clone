@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer } from 'http';
 import {promises as fs} from 'node:fs';
 import connectDB from '../config/db.js';
+import {migrateLegacyChatEntitlementField} from '../services/userFieldMigration.service.js';
 import Message from '../models/Message.js';
 import Room from '../models/Room.js';
 import User from '../models/User.js';
@@ -160,6 +161,10 @@ app.use('/api', apiRoutes);
   try {
     // Kết nối MongoDB
     await connectDB();
+    const migratedChatEntitlementFields = await migrateLegacyChatEntitlementField();
+    if (migratedChatEntitlementFields) {
+      console.log(`Migrated ${migratedChatEntitlementFields} legacy chat entitlement field(s) to lv779.`);
+    }
     // console.log('Connected to MongoDB successfully');
 
     // Khởi động Socket.IO

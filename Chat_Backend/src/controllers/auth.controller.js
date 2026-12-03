@@ -18,7 +18,7 @@ export const login = async (req, res) => {
     if (!couchAccount) {
       return res.status(401).json({error: 'Invalid username or password'});
     }
-    if (!hasChatEntitlement(couchAccount.chatApiDomain)) {
+    if (!hasChatEntitlement(couchAccount.lv779)) {
       return res.status(403).json({error: CHAT_ACCESS_DENIED_MESSAGE, code: 'CHAT_ACCESS_DENIED'});
     }
 
@@ -31,7 +31,7 @@ export const login = async (req, res) => {
         $set: {
           name: couchAccount.name,
           companyDatabase: couchAccount.companyDatabase || null,
-          chatApiDomain: couchAccount.chatApiDomain,
+          lv779: couchAccount.lv779,
           companyDatabaseSyncedAt: new Date(),
           onlineStatus: true,
           lastActive: new Date(),

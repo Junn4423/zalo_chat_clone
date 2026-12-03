@@ -467,7 +467,7 @@ export const getMyHiddenRoomIdsService = async userId => {
   const roomIds = await ChatPreference.find({userId, hidden: true}).distinct('roomId');
   const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
   if (!currentUser?.companyDatabase) return [];
-  const companyUserIds = await User.find({companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).distinct('lv001');
+  const companyUserIds = await User.find({companyDatabase: currentUser.companyDatabase, lv779: expectedChatApiDomain()}).distinct('lv001');
   const companyIdSet = new Set(companyUserIds.map(String));
   const rooms = await Room.find({_id: {$in: roomIds}, participants: userId, deletedAt: null}).select('_id participants').lean();
   return rooms.filter(room => (room.participants || []).every(id => companyIdSet.has(String(id)))).map(room => String(room._id));
@@ -587,7 +587,7 @@ export const getMyRoomsService = async (userId, {hiddenOnly = false} = {}) => {
 
     const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
     const companyIds = currentUser?.companyDatabase
-      ? await User.find({companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).distinct('lv001')
+      ? await User.find({companyDatabase: currentUser.companyDatabase, lv779: expectedChatApiDomain()}).distinct('lv001')
       : [userId];
     const companyIdSet = new Set([...companyIds.map(String), String(userId)]);
     rooms = rooms.filter(room => (room.participants || []).every(id => companyIdSet.has(String(id))));
@@ -676,7 +676,7 @@ export const getMyGroupsService = async (userId) => {
 
     const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
     const companyIds = currentUser?.companyDatabase
-      ? await User.find({companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).distinct('lv001')
+      ? await User.find({companyDatabase: currentUser.companyDatabase, lv779: expectedChatApiDomain()}).distinct('lv001')
       : [userId];
     const companyIdSet = new Set([...companyIds.map(String), String(userId)]);
     const internalRooms = rooms.filter(room => (room.participants || []).every(id => companyIdSet.has(String(id))));

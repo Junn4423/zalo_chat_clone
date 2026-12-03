@@ -5,6 +5,8 @@ Tài liệu này mô tả cách cập nhật source trên nhiều Linux server, 
 ## Mô hình hiện tại
 
 - Mỗi backend phải có `CHAT_PUBLIC_API_BASE_URL` trùng với giá trị `779` của tài khoản được phép đăng nhập. Ví dụ cả hai giá trị là `https://chat.example.com/mobilechat-api`.
+- Trong CouchDB tên field vẫn là chuỗi `779`. Khi đồng bộ sang collection `users` của MongoDB, backend lưu giá trị ấy trong field `lv779`.
+- Khi backend khởi động, nó chuyển dữ liệu MongoDB cũ từ `chatApiDomain` sang `lv779` (nếu `lv779` chưa có giá trị) rồi bỏ field cũ. Lần đồng bộ CouchDB kế tiếp lấy `779` làm nguồn chính.
 - Backend tìm tài khoản trong các CouchDB database qua document ID `lv_lv0066:<username>`. Nếu cùng tài khoản xuất hiện ở nhiều database, tất cả bản sao phải có cùng `779`; script ở phần sau cập nhật tất cả bản sao tìm thấy.
 - Có thể chạy các backend độc lập trên nhiều domain để chia tài khoản/công ty thành các cụm riêng. Mỗi cụm cần MongoDB và thư mục upload bền vững, cùng CouchDB/MySQL cần thiết cho xác thực.
 - Không cấu hình nhiều tiến trình backend sau cùng một domain để chia realtime traffic. Source hiện dùng adapter Socket.IO trong bộ nhớ và trạng thái gọi/mediasoup trong bộ nhớ từng tiến trình. Socket.IO yêu cầu adapter liên máy chủ để phát event tới socket trên tiến trình khác; riêng adapter Redis cũng chưa chia sẻ trạng thái media của mediasoup. Xem [Socket.IO adapter](https://socket.io/docs/v4/adapter/) và [Redis adapter](https://socket.io/docs/v4/redis-adapter/). Cần thiết kế và kiểm thử tầng realtime/media trước khi chuyển sang active-active.

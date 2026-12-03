@@ -67,7 +67,7 @@ export const protect = async (req, res, next) => {
       });
     }
 
-    if (!hasChatEntitlement(user.chatApiDomain)) {
+    if (!hasChatEntitlement(user.lv779)) {
       return res.status(403).json({error: CHAT_ACCESS_DENIED_MESSAGE, code: 'CHAT_ACCESS_DENIED'});
     }
 

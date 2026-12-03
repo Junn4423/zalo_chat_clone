@@ -273,7 +273,7 @@ export const getNhanVien = async (req, res) => {
       lv001: {$ne: req.userId},
       allowAccountDiscovery: {$ne: false},
       companyDatabase: currentUser.companyDatabase,
-      chatApiDomain: expectedChatApiDomain(),
+      lv779: expectedChatApiDomain(),
     }).select('_id lv001 maNhanVien name avatar lastActive').lean();
     const rooms = await Room.find({type: 'one-to-one', participants: req.userId})
       .select('_id participants').lean();
@@ -314,13 +314,13 @@ export const getNhanVienId = async (req, res) => {
     if (!targetId) return res.status(400).json({error: 'Tài khoản không hợp lệ'});
     await syncCouchAccountDirectory();
     const target = await User.findOne({lv001: targetId})
-      .select('_id lv001 maNhanVien name avatar allowAccountDiscovery companyDatabase chatApiDomain').lean();
+      .select('_id lv001 maNhanVien name avatar allowAccountDiscovery companyDatabase lv779').lean();
     if (targetId !== req.userId && target?.allowAccountDiscovery === false) {
       return res.status(404).json({error: 'Không tìm thấy nhân viên'});
     }
     if (!target) return res.status(404).json({error: 'Không tìm thấy tài khoản'});
     const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
-    if (targetId !== req.userId && (!currentUser?.companyDatabase || target.companyDatabase !== currentUser.companyDatabase || !hasChatEntitlement(target.chatApiDomain))) {
+    if (targetId !== req.userId && (!currentUser?.companyDatabase || target.companyDatabase !== currentUser.companyDatabase || !hasChatEntitlement(target.lv779))) {
       return res.status(404).json({error: 'Only colleagues from your company are discoverable.'});
     }
     res.json({
@@ -382,7 +382,7 @@ export const getUserOnlineStatus = async (req, res) => {
     const { userId } = req.params;
     const user = await getUserOnlineStatusService(userId);
     const currentUser = await User.findOne({lv001: req.userId}).select('companyDatabase').lean();
-    if (userId !== req.userId && (!currentUser?.companyDatabase || user.companyDatabase !== currentUser.companyDatabase || !hasChatEntitlement(user.chatApiDomain))) {
+    if (userId !== req.userId && (!currentUser?.companyDatabase || user.companyDatabase !== currentUser.companyDatabase || !hasChatEntitlement(user.lv779))) {
       return res.status(404).json({success: false, error: 'Không tìm thấy người dùng'});
     }
     if (userId !== req.userId && user.allowAccountDiscovery === false) {

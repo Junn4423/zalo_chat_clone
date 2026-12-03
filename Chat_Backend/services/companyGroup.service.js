@@ -54,7 +54,7 @@ export async function ensureCompanyGroupForUser(userId, {companyDatabase: truste
   const companyDatabase = normalizeCompanyDatabase(user?.companyDatabase);
   if (!companyDatabase) return null;
 
-  const companyUsers = await User.find({companyDatabase, chatApiDomain: expectedChatApiDomain()}).select('lv001').lean();
+  const companyUsers = await User.find({companyDatabase, lv779: expectedChatApiDomain()}).select('lv001').lean();
   const participants = companyGroupParticipants(companyUsers.map(item => item.lv001), currentId);
   const update = {
     $set: {

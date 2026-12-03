@@ -77,6 +77,13 @@ async function getAccountDocument(database, account) {
   return result.data;
 }
 
+export function couchServiceDomainForMongoField(documents) {
+  const domains = (documents || []).map(document => normalizeChatApiDomain(document?.['779']));
+  return domains.length && domains.every(domain => domain === domains[0])
+    ? domains[0] || null
+    : null;
+}
+
 export async function authenticateCouchAccount({username, password}) {
   const account = String(username || '').trim();
   if (!account || typeof password !== 'string' || !password) return null;
@@ -93,16 +100,13 @@ export async function authenticateCouchAccount({username, password}) {
   });
   const matchingDocument = matchingDocuments[0];
   if (!matchingDocument) return null;
-  const entitlementDomains = matchingDocuments.map(document => normalizeChatApiDomain(document['779']));
-  const chatApiDomain = entitlementDomains.length && entitlementDomains.every(domain => domain === entitlementDomains[0])
-    ? entitlementDomains[0]
-    : '';
+  const lv779 = couchServiceDomainForMongoField(matchingDocuments);
 
   return {
     username: account,
     name: String(matchingDocument.lv004 || '').trim() || account,
     companyDatabase: String(matchingDocument.lv670 || '').trim() || null,
-    chatApiDomain: chatApiDomain || null,
+    lv779,
   };
 }
 
@@ -143,25 +147,23 @@ export async function syncCouchAccountDirectory() {
   }
   const accounts = [...accountDocuments.entries()].map(([username, copies]) => {
     const {document, database} = copies[0];
-    const domains = copies.map(({document: copy}) => normalizeChatApiDomain(copy['779']));
-    const chatApiDomain = domains.length && domains.every(domain => domain === domains[0])
-      ? domains[0]
-      : '';
+    const lv779 = couchServiceDomainForMongoField(copies.map(({document}) => document));
     return {
       username,
       name: String(document.lv004 || '').trim() || username,
       database,
       companyDatabase: String(document.lv670 || '').trim() || null,
-      chatApiDomain: chatApiDomain || null,
+      lv779,
     };
   });
 
   const syncedAt = new Date();
-  const operations = accounts.map(({username, name, database, companyDatabase, chatApiDomain}) => ({
+  const operations = accounts.map(({username, name, database, companyDatabase, lv779}) => ({
         updateOne: {
           filter: {lv001: username},
           update: {
-            $set: {name, couchDbDatabase: database, companyDatabase, chatApiDomain, companyDatabaseSyncedAt: syncedAt},
+            $set: {name, couchDbDatabase: database, companyDatabase, lv779, companyDatabaseSyncedAt: syncedAt},
+            $unset: {chatApiDomain: 1},
             $setOnInsert: {
               maNhanVien: `couch:${username}`,
               role: 'user',

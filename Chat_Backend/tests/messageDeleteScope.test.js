@@ -10,7 +10,7 @@ const makeRoom = id => ({_id: id, participants: ['sync-user'], deletedAt: null})
 const entitledUser = {
   lv001: 'sync-user',
   companyDatabase: 'sync-company',
-  chatApiDomain: process.env.CHAT_PUBLIC_API_BASE_URL || 'https://login.sof.com.vn/mobilechat-api',
+  lv779: process.env.CHAT_PUBLIC_API_BASE_URL || 'https://login.sof.com.vn/mobilechat-api',
 };
 
 test('delete-for-me on a persisted message does not mutate account-wide server state or broadcast', async () => {

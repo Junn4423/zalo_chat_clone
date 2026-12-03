@@ -159,7 +159,7 @@ export const getOnlineUsersListService = async (companyDatabase) => {
   try {
     if (!companyDatabase) return [];
     // Lấy tất cả user đang online từ database
-    const onlineUsers = await User.find({ onlineStatus: true, allowAccountDiscovery: {$ne: false}, companyDatabase, chatApiDomain: expectedChatApiDomain() })
+    const onlineUsers = await User.find({ onlineStatus: true, allowAccountDiscovery: {$ne: false}, companyDatabase, lv779: expectedChatApiDomain() })
       .select('lv001 name maNhanVien avatar lastActive')
       .sort({ lastActive: -1 });
 
@@ -174,7 +174,7 @@ export const getAllUsersWithStatusService = async (companyDatabase) => {
   try {
     if (!companyDatabase) return [];
     // Lấy tất cả user với trạng thái online
-    const allUsers = await User.find({allowAccountDiscovery: {$ne: false}, companyDatabase, chatApiDomain: expectedChatApiDomain()})
+    const allUsers = await User.find({allowAccountDiscovery: {$ne: false}, companyDatabase, lv779: expectedChatApiDomain()})
       .select('lv001 name maNhanVien avatar onlineStatus lastActive')
       .sort({ onlineStatus: -1, lastActive: -1 });
 
@@ -206,7 +206,7 @@ export const updateUserOnlineStatusService = async (userId, isOnline) => {
 export const getUserOnlineStatusService = async (userId) => {
   try {
     const user = await User.findOne({ lv001: userId })
-      .select('lv001 name maNhanVien avatar onlineStatus lastActive allowAccountDiscovery companyDatabase chatApiDomain');
+      .select('lv001 name maNhanVien avatar onlineStatus lastActive allowAccountDiscovery companyDatabase lv779');
 
     if (!user) {
       throw new Error('User không tồn tại');

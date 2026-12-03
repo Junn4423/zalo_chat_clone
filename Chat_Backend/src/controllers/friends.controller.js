@@ -18,7 +18,7 @@ export const listFriends = async (req, res) => {
     if (!currentUser?.companyDatabase) return res.json({friends: [], incoming: [], outgoing: []});
     const relationships = await Friendship.find({$or: [{requester: req.userId}, {recipient: req.userId}]}).sort({updatedAt: -1}).lean();
     const otherIds = relationships.map(item => item.requester === req.userId ? item.recipient : item.requester);
-    const users = await User.find({lv001: {$in: otherIds}, companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).select('lv001 name avatar onlineStatus').lean();
+    const users = await User.find({lv001: {$in: otherIds}, companyDatabase: currentUser.companyDatabase, lv779: expectedChatApiDomain()}).select('lv001 name avatar onlineStatus').lean();
     const byId = new Map(users.map(user => [user.lv001, userView(user)]));
     const result = {friends: [], incoming: [], outgoing: []};
     for (const item of relationships) {
@@ -41,7 +41,7 @@ export const discoverUsers = async (req, res) => {
       lv001: {$ne: req.userId},
       allowAccountDiscovery: {$ne: false},
       companyDatabase: currentUser.companyDatabase,
-      chatApiDomain: expectedChatApiDomain(),
+      lv779: expectedChatApiDomain(),
     };
     if (q) {
       const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

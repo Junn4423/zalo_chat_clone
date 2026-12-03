@@ -12,8 +12,8 @@ export const socketAuthMiddleware = async (socket, next) => {
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    const user = await User.findOne({lv001: decoded.id}).select('chatApiDomain').lean();
-    if (!user || !hasChatEntitlement(user.chatApiDomain)) {
+    const user = await User.findOne({lv001: decoded.id}).select('lv779').lean();
+    if (!user || !hasChatEntitlement(user.lv779)) {
       return next(new Error(CHAT_ACCESS_DENIED_MESSAGE));
     }
 

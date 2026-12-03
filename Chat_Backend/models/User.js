@@ -26,7 +26,7 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: null,
   },
-  chatApiDomain: {
+  lv779: {
     type: String,
     default: null,
     index: true,

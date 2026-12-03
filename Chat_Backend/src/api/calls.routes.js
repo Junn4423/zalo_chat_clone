@@ -53,7 +53,7 @@ router.get('/history', protect, async (req, res) => {
     const roomIds = [...new Set(calls.map(call => String(call.roomId)))];
     const currentUser = await User.findOne({lv001: userId}).select('companyDatabase').lean();
     const eligibleUserIds = currentUser?.companyDatabase
-      ? await User.find({companyDatabase: currentUser.companyDatabase, chatApiDomain: expectedChatApiDomain()}).distinct('lv001')
+      ? await User.find({companyDatabase: currentUser.companyDatabase, lv779: expectedChatApiDomain()}).distinct('lv001')
       : [];
     const eligibleUserIdSet = new Set(eligibleUserIds.map(String));
     const rooms = await Room.find({_id: {$in: roomIds}, participants: userId})

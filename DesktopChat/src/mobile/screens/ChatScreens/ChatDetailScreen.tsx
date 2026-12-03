@@ -981,7 +981,24 @@ export default function ChatDetailScreen({ route, navigation }: { route: any, na
   useFocusEffect(
     React.useCallback(() => {
       console.log("ChatDetail focused - setting up message refresh");
-      if (auth?.user?.username) markLocalRoomRead(auth.user.username, chatId);
+      const accountId = String(auth?.user?.username || '');
+      if (accountId) {
+        markLocalRoomRead(accountId, chatId);
+        // Device sync can import messages while this screen is blurred (for
+        // example, while the user is in Settings). Rehydrate the open room on
+        // focus so the newly synced cache rows and cleared local-hide markers
+        // are reflected without requiring an app restart.
+        const cachedMessages = mapHistoryMessages(loadRoomMessages(accountId, chatId));
+        if (cachedMessages.length) {
+          rememberLatestMessage(cachedMessages);
+          messagesLoadedRef.current = true;
+          setMessages(previous => mergeMessages(previous, cachedMessages));
+        } else {
+          // Re-render even when every row was already in state: a peer sync may
+          // have cleared a local-only hide marker while this screen was blurred.
+          setMessages(previous => [...previous]);
+        }
+      }
       resetUnreadCount(chatId);
 
       const messageHandler = (msg: any) => {

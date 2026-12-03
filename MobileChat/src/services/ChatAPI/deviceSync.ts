@@ -9,6 +9,7 @@ import {
   loadConversationSnapshot,
   loadRoomMessages,
   mergeRoomMessages,
+  restoreMessageFromPeerSync,
   saveConversationSnapshot,
   updateCachedMediaLocalUri,
 } from './offlineCache';
@@ -443,6 +444,9 @@ export function attachDeviceSyncSocket(
         }
         for (const message of messages) {
           const canonicalMessage = savedById.get(String(message._id || message.clientMessageId || '')) || message;
+          // A peer copy supersedes this device's local hide marker. This makes
+          // "delete for me" recoverable from another signed-in device.
+          restoreMessageFromPeerSync(accountId, roomId, String(canonicalMessage._id || canonicalMessage.clientMessageId || ''));
           importMessage?.(roomId, canonicalMessage);
           for (const attachment of attachments(canonicalMessage)) {
             const url = String(attachment?.fileUrl || '');

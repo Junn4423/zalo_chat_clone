@@ -23,6 +23,8 @@ DesktopChat is a Tauri + React Native Web shell around a desktop-specific layout
 
 ## Verified on this workstation
 
+- 2026-12-03 delete-and-sync recovery: receiving a peer's copy now clears only this device's local message-hide marker after the merged message is saved. This restores messages deleted on one device when another signed-in device still has them; recall tombstones remain redacted. Regression coverage passes. Built MobileChat 1.9.76 (versionCode 86) and DesktopChat 1.1.15, installed both, completed a same-account two-way sync, and confirmed the company-group test history on Desktop and Android still renders its text, image, poll, mention, file, voice, video, and location items.
+
 - 2026-12-02 follow-up sync fix: incoming message callbacks now use the canonical merged local row, and conversation previews keep recall tombstones when syncing against stale replicas. Added two-device regression coverage for stale text, attachment, and preview resurrection. Mobile Jest 16 suites / 37 tests, backend Node tests 29/29, Mobile/Desktop TypeScript, and 74-file Desktop parity (62 exact, 12 reviewed adapters) pass. MobileChat 1.9.75 release APK and DesktopChat 1.1.14 Windows NSIS installer were installed; both chat lists open, and Desktop restored `giuxe.pro1`. Live sync is waiting for the Android device to accept Desktop's pending request.
 
 - 2026-12-02 message-delete sync fix: “Xóa ở phía tôi” now stores a per-device hidden-ID marker and keeps the raw message/media in local history for peer sync. Search, shared items, export, thread rendering, and conversation previews all honor that marker. Backend history/search/unread/pins no longer filter legacy account-wide `deletedFor` entries; “Thu hồi với mọi người” remains global and merge tombstones erase stale text/attachments.
@@ -115,7 +117,8 @@ DesktopChat is a Tauri + React Native Web shell around a desktop-specific layout
 - [x] Complete an audio call between mobile and desktop; video acceptance remains pending because this Windows host has no camera device.
 - [ ] Test logout and login again.
 - [ ] Install the release installer on a clean Windows profile and verify first-run login, notification permission, and restart persistence.
-- [ ] Sign the emulator into the same account as DesktopChat and run an additive two-way message, photo, and file sync; verify both devices retain their pre-sync data plus the peer's data.
+- [x] Sign the Android tablet into the same account as DesktopChat and run an additive two-way sync; both clients report completion and the company-group test history remains visible on both.
+- [x] Sync a message hidden only on one device from a peer copy and verify the hidden marker is cleared on the receiving device; globally recalled messages remain redacted.
 - [ ] Verify the simultaneous camera-upgrade fix using two camera-enabled devices.
 
 ## Remaining implementation checks

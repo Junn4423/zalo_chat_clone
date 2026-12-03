@@ -158,6 +158,12 @@ describe('two-device additive sync integration', () => {
     }]);
     desktop.offline.hideMessageOnThisDevice(accountId, roomId, 'desktop-message');
     mobile.offline.mergeRoomMessages(accountId, roomId, [{
+      _id: 'desktop-message',
+      roomId,
+      content: 'desktop history A',
+      type: 'image',
+      createdAt: '2026-12-01T10:00:00.000Z',
+    }, {
       _id: 'mobile-message',
       roomId,
       content: 'mobile history B',
@@ -200,7 +206,8 @@ describe('two-device additive sync integration', () => {
     expect(desktopMessages.find((message: any) => message._id === 'desktop-message').content).toBe('desktop history A');
     expect(mobileMessages.find((message: any) => message._id === 'desktop-message').content).toBe('desktop history A');
     expect(desktop.offline.filterMessagesHiddenOnThisDevice(accountId, roomId, desktopMessages).map((message: any) => message._id))
-      .toEqual(['mobile-message']);
+      .toEqual(['desktop-message', 'mobile-message']);
+    expect(desktop.offline.isMessageHiddenOnThisDevice(accountId, roomId, 'desktop-message')).toBe(false);
     expect(mobile.offline.filterMessagesHiddenOnThisDevice(accountId, roomId, mobileMessages).map((message: any) => message._id))
       .toEqual(['desktop-message', 'mobile-message']);
     expect(mobileMessages.find((message: any) => message._id === 'mobile-message').content).toBe('mobile history B');

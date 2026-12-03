@@ -80,6 +80,24 @@ export function hideMessageOnThisDevice(username: string, roomId: string, messag
   }
 }
 
+/** Restore a message hidden on this device when a peer replica supplies it during sync. */
+export function restoreMessageFromPeerSync(username: string, roomId: string, messageId: string) {
+  if (!username || !roomId || !messageId) return false;
+  try {
+    const key = locallyHiddenMessagesKey(username, roomId);
+    const raw = cache.getString(key);
+    const hiddenIds: string[] = raw ? JSON.parse(raw) : [];
+    const next = hiddenIds.map(String).filter(id => id !== String(messageId));
+    if (next.length === hiddenIds.length) return false;
+    if (next.length) cache.set(key, JSON.stringify(next));
+    else cache.delete(key);
+    return true;
+  } catch (error) {
+    console.warn('Unable to restore a peer-synced message on this device', error);
+    return false;
+  }
+}
+
 export function isMessageHiddenOnThisDevice(username: string, roomId: string, messageId: string) {
   if (!username || !roomId || !messageId) return false;
   try {

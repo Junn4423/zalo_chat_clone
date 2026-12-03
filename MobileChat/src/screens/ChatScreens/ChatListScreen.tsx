@@ -140,6 +140,7 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
   const visibleRoomIdsRef = useRef<string[]>([]);
   const localRoomPreviewsRef = useRef<Record<string, any>>({});
   const socketReconnectHandlerRef = useRef<(() => void) | null>(null);
+  const deviceSyncEndedHandlerRef = useRef<((data: any) => void) | null>(null);
   const notificationPreferencesRef = useRef(getNotificationPreferences(auth?.user?.username));
   const unreadRequestSequenceRef = useRef<Record<string, number>>({});
   const requestUnreadCount = (value: unknown) => {
@@ -510,6 +511,17 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       socketListRevisionRef.current += 1;
       if (fetchDataPromiseRef.current) fetchDataQueuedRef.current = true;
     };
+
+    const deviceSyncEndedHandler = (data: any) => {
+      if (data?.reason !== 'finished') return;
+      // Imported rows are already in the local message cache. Reload the list
+      // after both devices finish so company/direct previews and room metadata
+      // reflect the newly merged history without relying on screen focus.
+      noteSocketListMutation();
+      void fetchDataRef.current?.();
+    };
+    socket.on('deviceSync:ended', deviceSyncEndedHandler);
+    deviceSyncEndedHandlerRef.current = deviceSyncEndedHandler;
 
     // The initial fetch already starts from the screen effect. If it failed
     // before the first socket connection, retry once on connect; on every
@@ -1177,6 +1189,10 @@ export default function ChatListScreen({ navigation }: { navigation: any }) {
       if (socket && socketReconnectHandlerRef.current) {
         socket.off('connect', socketReconnectHandlerRef.current);
         socketReconnectHandlerRef.current = null;
+      }
+      if (socket && deviceSyncEndedHandlerRef.current) {
+        socket.off('deviceSync:ended', deviceSyncEndedHandlerRef.current);
+        deviceSyncEndedHandlerRef.current = null;
       }
       if (messageHandlerRef.current) {
         offReceiveMessage(messageHandlerRef.current);

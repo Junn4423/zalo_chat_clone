@@ -3,7 +3,7 @@ import {ActivityIndicator, Modal, ScrollView, Text, TouchableOpacity, View} from
 import Icon from 'react-native-vector-icons/FontAwesome';
 import {closeDeviceSync, refreshDeviceList, requestDeviceSync, respondToDeviceSync, subscribeDeviceSync, type DeviceSyncState} from '../services/ChatAPI/deviceSync';
 
-const initialState: DeviceSyncState = {visible: false, devices: [], incoming: null, status: '', progress: 0, error: '', activeSessionId: ''};
+const initialState: DeviceSyncState = {visible: false, devices: [], incoming: null, status: '', progress: 0, sentMessages: 0, receivedMessages: 0, error: '', activeSessionId: ''};
 
 export default function DeviceSyncManager() {
   const [state, setState] = useState(initialState);
@@ -49,6 +49,7 @@ export default function DeviceSyncManager() {
           </>}
 
           {!!state.status && <Text style={{fontSize: 12, lineHeight: 18, color: '#53677b', marginTop: 10}}>{state.status}</Text>}
+          {!!state.activeSessionId || state.progress === 100 || state.sentMessages > 0 || state.receivedMessages > 0 ? <Text style={{fontSize: 11, lineHeight: 17, color: '#718195', marginTop: 5}}>Đã gửi {state.sentMessages} · Đã nhận/gộp {state.receivedMessages} tin nhắn</Text> : null}
           {!!state.activeSessionId && <View style={{marginTop: 12}}><View style={{height: 7, borderRadius: 5, backgroundColor: '#e8edf2', overflow: 'hidden'}}><View style={{height: '100%', width: `${state.progress}%`, backgroundColor: '#1877e8'}} /></View><Text style={{fontSize: 11, color: '#8090a0', marginTop: 6}}>{state.progress}%</Text></View>}
           {!!state.error && <Text style={{fontSize: 12, color: '#c63e43', marginTop: 8}}>{state.error}</Text>}
         </ScrollView>

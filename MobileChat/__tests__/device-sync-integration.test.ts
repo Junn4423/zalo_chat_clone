@@ -201,6 +201,10 @@ describe('two-device additive sync integration', () => {
 
     const desktopMessages = desktop.offline.loadRoomMessages(accountId, roomId);
     const mobileMessages = mobile.offline.loadRoomMessages(accountId, roomId);
+    expect(desktopStates.at(-1)?.receivedMessages).toBeGreaterThan(0);
+    expect(mobileStates.at(-1)?.receivedMessages).toBeGreaterThan(0);
+    expect(desktopStates.at(-1)?.sentMessages).toBeGreaterThan(0);
+    expect(mobileStates.at(-1)?.sentMessages).toBeGreaterThan(0);
     expect(desktopMessages.map((message: any) => message._id)).toEqual(['desktop-message', 'mobile-message']);
     expect(mobileMessages.map((message: any) => message._id)).toEqual(['desktop-message', 'mobile-message']);
     expect(desktopMessages.find((message: any) => message._id === 'desktop-message').content).toBe('desktop history A');
@@ -230,6 +234,61 @@ describe('two-device additive sync integration', () => {
     expect(mobile.offline.loadConversationSnapshot(accountId).locallyDeletedRoomIds).toEqual(['mobile-dismissed-room']);
     expect(desktop.offline.loadRoomMessages(accountId, roomId)).toHaveLength(2);
     expect(mobile.offline.loadRoomMessages(accountId, roomId)).toHaveLength(2);
+  }, 15_000);
+
+  it('restores company-group messages deleted locally on Desktop from the phone replica', async () => {
+    const accountId = 'sync-company-account';
+    const roomId = 'default-company-room';
+    const desktop = loadDevice(new Map<string, string>(), new Map<string, StoredFile>());
+    const mobile = loadDevice(new Map<string, string>(), new Map<string, StoredFile>());
+    const group = {_id: roomId, name: 'Nhóm công ty', isCompanyGroup: true};
+    desktop.offline.saveConversationSnapshot(accountId, {
+      users: [], conversationUsers: [], lastMessages: {}, groupChats: [group], roomIds: {},
+    });
+    mobile.offline.saveConversationSnapshot(accountId, {
+      users: [], conversationUsers: [], lastMessages: {}, groupChats: [group], roomIds: {},
+    });
+    const phoneMessages = ['company-message-1', 'company-message-2', 'company-message-3'].map((id, index) => ({
+      _id: id,
+      roomId,
+      userId: 'sync-company-account',
+      content: `company history ${index + 1}`,
+      type: 'text',
+      createdAt: `2026-12-03T10:0${index}:00.000Z`,
+    }));
+    mobile.offline.mergeRoomMessages(accountId, roomId, phoneMessages);
+    // The Desktop had hidden these messages locally before this peer sync.
+    desktop.offline.hideMessageOnThisDevice(accountId, roomId, 'company-message-1');
+    desktop.offline.hideMessageOnThisDevice(accountId, roomId, 'company-message-2');
+
+    const desktopSocket = new RelaySocket();
+    const mobileSocket = new RelaySocket();
+    const network = {finished: new Set<RelaySocket>(), sockets: [desktopSocket, mobileSocket]};
+    desktopSocket.peer = mobileSocket;
+    mobileSocket.peer = desktopSocket;
+    desktopSocket.network = network;
+    mobileSocket.network = network;
+    const desktopStates: any[] = [];
+    const mobileStates: any[] = [];
+    desktop.sync.subscribeDeviceSync((state: any) => desktopStates.push(state));
+    mobile.sync.subscribeDeviceSync((state: any) => mobileStates.push(state));
+    desktop.sync.attachDeviceSyncSocket(desktopSocket, accountId);
+    mobile.sync.attachDeviceSyncSocket(mobileSocket, accountId);
+    const session = {sessionId: 'company-group-restore-test'};
+    desktopSocket.handlers.get('deviceSync:started')?.(session);
+    mobileSocket.handlers.get('deviceSync:started')?.(session);
+
+    await waitFor(() => desktopStates.at(-1)?.progress === 100 && !desktopStates.at(-1)?.activeSessionId
+      && mobileStates.at(-1)?.progress === 100 && !mobileStates.at(-1)?.activeSessionId, 12_000);
+
+    const restored = desktop.offline.loadRoomMessages(accountId, roomId);
+    expect(restored.map((message: any) => message._id)).toEqual(phoneMessages.map(message => message._id));
+    expect(desktopStates.at(-1)?.receivedMessages).toBe(phoneMessages.length);
+    expect(desktopStates.at(-1)?.sentMessages).toBe(0);
+    expect(desktop.offline.filterMessagesHiddenOnThisDevice(accountId, roomId, restored).map((message: any) => message._id))
+      .toEqual(phoneMessages.map(message => message._id));
+    expect(desktop.offline.isMessageHiddenOnThisDevice(accountId, roomId, 'company-message-1')).toBe(false);
+    expect(desktop.offline.isMessageHiddenOnThisDevice(accountId, roomId, 'company-message-2')).toBe(false);
   }, 15_000);
 
   it('does not reintroduce recalled message content through peer batches or stale previews', async () => {

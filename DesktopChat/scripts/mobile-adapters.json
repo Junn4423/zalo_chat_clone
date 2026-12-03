@@ -20,14 +20,14 @@
     "desktopSha256": "60a8867511f8bf1bd65774e381718d043ff535fe92cbd1d7801b36503fad835b"
   },
   "screens/ChatScreens/ChatDetailScreen.tsx": {
-    "reason": "Keeps message hide preferences per device, preserves raw rows for sync, redacts recalled tombstones, and retains existing Desktop media, voice, location, and attachment adapters.",
-    "mobileSha256": "336e73830d20c15b72b7d7691d9850bfde7dc0ee5d5ad04338d6e069b0057a41",
-    "desktopSha256": "8714c535b952d1aa9efd107f2ffa6104449d85b2195784f860d6f400d5513c58"
+    "reason": "Rehydrates locally cached synced messages when a conversation regains focus, keeps message hide preferences per device, preserves raw rows for sync, redacts recalled tombstones, and retains existing Desktop media, voice, location, and attachment adapters.",
+    "mobileSha256": "b9be59f031f80c1d35c6dc9cdc7066a8e70c3e003b9e2baefe670453884b6115",
+    "desktopSha256": "29b5eaa2b3b61a876c53363a40dbd263a2632a61b60c873d641602575d092ed1"
   },
   "screens/ChatScreens/ChatListScreen.tsx": {
-    "reason": "Filters per-device hidden messages from conversation previews, persists and preserves global recall tombstones across sync snapshots, and retains Desktop-specific conversation dismissal and platform actions.",
-    "mobileSha256": "1c8d70dcc89fd64c2c1c0552ad1cbb751d7bacbaabed4e38796d6b4e834e08bf",
-    "desktopSha256": "763e5b39b1aa0f53ae7d5197efad61e7a8e8610a15c278f0e0621e6a0a9402b1"
+    "reason": "Refreshes conversation previews after successful two-device sync; filters per-device hidden messages from previews, persists and preserves global recall tombstones across sync snapshots, and retains Desktop-specific conversation dismissal and platform actions.",
+    "mobileSha256": "b871ea1dd0892820da23e2407913cbedd51f2dfc1c02b6c239e7dbea023fc56a",
+    "desktopSha256": "058dfa6249329b263479a7e20d4723e51429c7369776c82a72cb9ecb0504d16e"
   },
   "screens/ChatScreens/SearchMessagesScreen.tsx": {
     "reason": "Filters per-device hidden messages from search results while retaining the Desktop local attachment opener.",

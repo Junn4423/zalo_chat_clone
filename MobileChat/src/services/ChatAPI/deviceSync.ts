@@ -30,6 +30,8 @@ export type DeviceSyncState = {
   incoming: IncomingDeviceSync | null;
   status: string;
   progress: number;
+  sentMessages: number;
+  receivedMessages: number;
   error: string;
   activeSessionId: string;
 };
@@ -37,7 +39,7 @@ export type DeviceSyncState = {
 const storage = new MMKV({id: 'mobilechat-device-sync-v1'});
 const listeners = new Set<(state: DeviceSyncState) => void>();
 const runningSessions = new Set<string>();
-const state: DeviceSyncState = {visible: false, devices: [], incoming: null, status: '', progress: 0, error: '', activeSessionId: ''};
+const state: DeviceSyncState = {visible: false, devices: [], incoming: null, status: '', progress: 0, sentMessages: 0, receivedMessages: 0, error: '', activeSessionId: ''};
 const MAX_MESSAGES_PER_BATCH = 40;
 const MAX_SYNC_FILE_BYTES = 100 * 1024 * 1024;
 const HISTORY_PAGE_SIZE = 100;
@@ -112,10 +114,23 @@ export async function refreshDeviceList() {
 export async function requestDeviceSync(device: SyncDevice) {
   const socket = activeSocket;
   if (!socket?.connected) return updateState({error: 'Thiết bị hiện chưa kết nối mạng.'});
-  updateState({status: `Đang gửi yêu cầu tới ${device.label}...`, error: ''});
-  const result: any = await emitWithAck(socket, 'deviceSync:request', {targetSocketId: device.socketId}, 10_000);
+  updateState({status: `Đang gửi yêu cầu tới ${device.label}...`, progress: 0, sentMessages: 0, receivedMessages: 0, error: ''});
+  let target = device;
+  let result: any = await emitWithAck(socket, 'deviceSync:request', {targetSocketId: target.socketId}, 10_000);
+  const normalizedError = String(result?.error || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (!result?.success && /khong con truc tuyen|khong con online|not online|offline/.test(normalizedError)) {
+    // Socket.IO IDs change on reconnect. Refresh once and retry against the
+    // same physical device using its persistent deviceId.
+    const devices = await refreshDeviceList();
+    const refreshed = devices.find(item => item.deviceId && item.deviceId === device.deviceId);
+    if (refreshed) {
+      target = refreshed;
+      updateState({status: `Thiết bị đã kết nối lại, đang gửi lại yêu cầu tới ${target.label}...`, error: ''});
+      result = await emitWithAck(socket, 'deviceSync:request', {targetSocketId: target.socketId}, 10_000);
+    }
+  }
   if (!result?.success) updateState({error: result?.error || 'Không gửi được yêu cầu đồng bộ.'});
-  else updateState({status: `Đã gửi yêu cầu tới ${device.label}. Chấp nhận trên thiết bị đó để tiếp tục.`});
+  else updateState({status: `Đã gửi yêu cầu tới ${target.label}. Chấp nhận trên thiết bị đó để tiếp tục.`});
 }
 
 export async function respondToDeviceSync(accept: boolean) {
@@ -321,7 +336,7 @@ async function transferLocalMedia(socket: Socket, sessionId: string, accountId: 
 async function runSyncSession(socket: Socket, sessionId: string, accountId: string) {
   if (runningSessions.has(sessionId)) return;
   runningSessions.add(sessionId);
-  updateState({activeSessionId: sessionId, visible: true, progress: 0, error: '', status: 'Đang gộp danh sách hội thoại...'});
+  updateState({activeSessionId: sessionId, visible: true, progress: 0, sentMessages: 0, receivedMessages: 0, error: '', status: 'Đang gộp danh sách hội thoại...'});
   try {
     const snapshot = loadConversationSnapshot(accountId);
     if (snapshot) {
@@ -369,6 +384,7 @@ async function runSyncSession(socket: Socket, sessionId: string, accountId: stri
       const batch = rows.slice(start, start + MAX_MESSAGES_PER_BATCH);
       updateState({progress: 18 + (batchCount ? Math.round((start / rows.length) * 47) : 47), status: `Đang đồng bộ tin nhắn ${start + 1}–${Math.min(rows.length, start + batch.length)} trên ${rows.length}...`});
       const result: any = await sendPayload(socket, 'deviceSync:messageBatch', {sessionId, messages: batch});
+      updateState({sentMessages: state.sentMessages + batch.length});
       (Array.isArray(result.missingMedia) ? result.missingMedia : []).forEach((url: string) => requestedMedia.add(String(url)));
     }
 
@@ -456,6 +472,8 @@ export function attachDeviceSyncSocket(
           }
         }
       }
+      const receivedCount = [...byRoom.values()].reduce((total, messages) => total + messages.length, 0);
+      if (receivedCount) updateState({receivedMessages: state.receivedMessages + receivedCount});
       acknowledge?.({success: true, missingMedia: [...missingMedia]});
     } catch (error: any) { acknowledge?.({success: false, error: error?.message || 'Không gộp được tin nhắn.'}); }
   });
@@ -487,5 +505,5 @@ export function detachDeviceSyncSocket(socket?: Socket) {
   activeAccountId = '';
   importMessage = undefined;
   runningSessions.clear();
-  updateState({visible: false, devices: [], incoming: null, status: '', progress: 0, error: '', activeSessionId: ''});
+  updateState({visible: false, devices: [], incoming: null, status: '', progress: 0, sentMessages: 0, receivedMessages: 0, error: '', activeSessionId: ''});
 }

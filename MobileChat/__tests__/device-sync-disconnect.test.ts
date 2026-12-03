@@ -14,12 +14,22 @@ const sync = require('../src/services/ChatAPI/deviceSync');
 class FakeSocket {
   connected = true;
   handlers = new Map<string, (...args: any[]) => void>();
+  listCalls = 0;
+  requestedSocketIds: string[] = [];
   timeout() { return this; }
   on(event: string, handler: (...args: any[]) => void) { this.handlers.set(event, handler); return this; }
   emit(event: string, ...args: any[]) {
     if (event === 'deviceSync:list') {
       const callback = args.find(value => typeof value === 'function');
-      callback?.(null, {success: true, devices: [{socketId: 'peer', deviceId: 'peer-device', label: 'Desktop', platform: 'web', connectedAt: 1}]});
+      this.listCalls += 1;
+      const socketId = this.listCalls === 1 ? 'peer-old' : 'peer-reconnected';
+      callback?.(null, {success: true, devices: [{socketId, deviceId: 'peer-device', label: 'Desktop', platform: 'web', connectedAt: this.listCalls}]});
+    } else if (event === 'deviceSync:request') {
+      const callback = args.find(value => typeof value === 'function');
+      const targetSocketId = args[0]?.targetSocketId;
+      this.requestedSocketIds.push(String(targetSocketId || ''));
+      if (targetSocketId === 'peer-old') callback?.(null, {success: false, error: 'Thiết bị đó không còn trực tuyến.'});
+      else callback?.(null, {success: true, sessionId: 'fresh-session'});
     }
     return this;
   }
@@ -33,7 +43,7 @@ describe('device sync socket lifecycle', () => {
 
     sync.attachDeviceSyncSocket(socket, 'account-a');
     await sync.refreshDeviceList();
-    expect(latest.devices.map((device: any) => device.socketId)).toEqual(['peer']);
+    expect(latest.devices.map((device: any) => device.socketId)).toEqual(['peer-old']);
 
     socket.handlers.get('deviceSync:incoming')?.({
       sessionId: 'pending-session',
@@ -53,6 +63,21 @@ describe('device sync socket lifecycle', () => {
       activeSessionId: '',
     });
 
+    unsubscribe();
+  });
+
+  it('refreshes a stale socket ID and retries the request on the same device', async () => {
+    const socket = new FakeSocket();
+    let latest: any;
+    const unsubscribe = sync.subscribeDeviceSync((state: any) => { latest = state; });
+    sync.attachDeviceSyncSocket(socket, 'account-a');
+    await sync.refreshDeviceList();
+
+    await sync.requestDeviceSync({socketId: 'peer-old', deviceId: 'peer-device', label: 'Desktop', platform: 'web', connectedAt: 1});
+
+    expect(socket.requestedSocketIds).toEqual(['peer-old', 'peer-reconnected']);
+    expect(latest.error).toBe('');
+    expect(latest.status).toContain('Đã gửi yêu cầu tới Desktop');
     unsubscribe();
   });
 });

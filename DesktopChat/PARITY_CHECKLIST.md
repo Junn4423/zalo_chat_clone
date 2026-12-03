@@ -24,6 +24,7 @@ DesktopChat is a Tauri + React Native Web shell around a desktop-specific layout
 ## Verified on this workstation
 
 - 2026-12-03 delete-and-sync recovery: receiving a peer's copy now clears only this device's local message-hide marker after the merged message is saved. This restores messages deleted on one device when another signed-in device still has them; recall tombstones remain redacted. Regression coverage passes. Built MobileChat 1.9.76 (versionCode 86) and DesktopChat 1.1.15, installed both, completed a same-account two-way sync, and confirmed the company-group test history on Desktop and Android still renders its text, image, poll, mention, file, voice, video, and location items.
+- 2026-12-03 poll QA: submitted an anonymous test vote from Desktop. Android received the selected option and updated count, and rendered the update-vote and retract-vote controls.
 
 - 2026-12-02 follow-up sync fix: incoming message callbacks now use the canonical merged local row, and conversation previews keep recall tombstones when syncing against stale replicas. Added two-device regression coverage for stale text, attachment, and preview resurrection. Mobile Jest 16 suites / 37 tests, backend Node tests 29/29, Mobile/Desktop TypeScript, and 74-file Desktop parity (62 exact, 12 reviewed adapters) pass. MobileChat 1.9.75 release APK and DesktopChat 1.1.14 Windows NSIS installer were installed; both chat lists open, and Desktop restored `giuxe.pro1`. Live sync is waiting for the Android device to accept Desktop's pending request.
 
@@ -112,7 +113,8 @@ DesktopChat is a Tauri + React Native Web shell around a desktop-specific layout
 - [x] Receive a private DM while DesktopChat is on another conversation, verify the room unread count, and confirm the native window/taskbar title reflects the total unread count.
 - [x] Receive a private DM while DesktopChat is minimized, then confirm Windows shows `(1) SOF CHAT` in the native title/taskbar.
 - [ ] Verify message sound/visual attention preferences and distinct incoming/outgoing call tones on DesktopChat.
-- [ ] Verify group poll submission/voting, pin/jump/highlight, and mention delivery from both clients. Desktop UI for poll creation, pins, and member suggestions has been inspected; live actions remain unverified.
+- [x] Submit a group poll vote from Desktop and confirm the selected option, count, update-vote, and retract-vote controls appear on Android.
+- [ ] Verify pin/jump/highlight and mention delivery from both clients. Desktop UI for pins and member suggestions has been inspected; live actions remain pending.
 - [x] Decode a generated friend-invite QR image on desktop; the scanner routed to the company-directory search without sending an invite.
 - [x] Complete an audio call between mobile and desktop; video acceptance remains pending because this Windows host has no camera device.
 - [ ] Test logout and login again.
